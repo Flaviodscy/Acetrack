@@ -4,7 +4,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Play, MapPin, Trophy, Flame, Zap, BrainCircuit, Sparkles } from "lucide-react-native";
 import { listUserMatchRecords } from "../backend/matchRepository";
 import { opponent } from "../data/starterData";
-import { usePlayerProfile } from "../hooks/usePlayerProfile";
+import { usePlayerProfile } from "../context/ProfileContext";
 import type { MatchRecord } from "../types/domain";
 
 export default function HomeScreen({ navigation }: any) {

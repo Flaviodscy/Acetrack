@@ -4,8 +4,9 @@ import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { NavigationContainer } from "@react-navigation/native";
 import RootNavigator from "./src/navigation/RootNavigator";
-import { getFirebaseAuth, getFirebaseDb } from "./src/backend/firebaseClient";
+import { getFirebaseAuth } from "./src/backend/firebaseClient";
 import { Storage } from "./src/lib/storage";
+import { ProfileProvider } from "./src/context/ProfileContext";
 
 export default function App() {
   const [initializing, setInitializing] = useState(true);
@@ -54,9 +55,11 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <StatusBar style="dark" />
-      <NavigationContainer>
-        <RootNavigator />
-      </NavigationContainer>
+      <ProfileProvider>
+        <NavigationContainer>
+          <RootNavigator />
+        </NavigationContainer>
+      </ProfileProvider>
     </SafeAreaProvider>
   );
 }

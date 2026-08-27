@@ -2,11 +2,12 @@ import React, { useEffect, useState } from "react";
 import { View, Text, TouchableOpacity, Alert } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as Speech from "expo-speech";
-import { RotateCcw, Volume2, CheckCircle2 } from "lucide-react-native";
+import { RotateCcw, Volume2, CheckCircle2, Undo2 } from "lucide-react-native";
 import { createMatch, scorePoint, getPointDisplay, type MatchState } from "../lib/tennisScoring";
 import { getFirebaseDb } from "../backend/firebaseClient";
+import { doc, setDoc } from "firebase/firestore";
 import { opponent } from "../data/starterData";
-import { usePlayerProfile } from "../hooks/usePlayerProfile";
+import { usePlayerProfile } from "../context/ProfileContext";
 import { Storage } from "../lib/storage";
 import MatchValidateScreen from "./MatchValidateScreen";
 
@@ -16,6 +17,7 @@ export default function LiveMatchScreen({ navigation }: any) {
   const player2Name = opponent.name;
   const [match, setMatch] = useState<MatchState | null>(null);
   const [matchId, setMatchId] = useState<string | null>(null);
+  const [history, setHistory] = useState<MatchState[]>([]);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [showValidation, setShowValidation] = useState(false);
   const [matchStats, setMatchStats] = useState({
@@ -25,7 +27,13 @@ export default function LiveMatchScreen({ navigation }: any) {
 
   useEffect(() => {
     if (!loading) {
-      setMatch(createMatch([player1Name, player2Name]));
+      (async () => {
+        const savedId = await Storage.getItem<string>("acetrack:live_match_id");
+        if (savedId) {
+          setMatchId(savedId);
+        }
+        setMatch(createMatch([player1Name, player2Name]));
+      })();
     }
   }, [loading, player1Name, player2Name]);
 
@@ -34,9 +42,11 @@ export default function LiveMatchScreen({ navigation }: any) {
       const db = await getFirebaseDb();
       const currentUid = (await Storage.getItem<string>("acetrack:uid", "")) || "me";
       if (db) {
-        const { doc, setDoc } = await import("firebase/firestore");
         const activeId = matchId || `live_${currentUid}_${Date.now()}`;
-        if (!matchId) setMatchId(activeId);
+        if (!matchId) {
+          setMatchId(activeId);
+          await Storage.setItem("acetrack:live_match_id", activeId);
+        }
 
         await setDoc(doc(db, "liveMatches", activeId), {
           id: activeId,
@@ -64,6 +74,7 @@ export default function LiveMatchScreen({ navigation }: any) {
   const handleScore = (playerIndex: 0 | 1) => {
     if (!match || match.winner !== undefined) return;
 
+    setHistory((prev) => [...prev, match]);
     const next = scorePoint(match, playerIndex);
     setMatch(next);
     syncLiveMatchToFirestore(next);
@@ -81,6 +92,15 @@ export default function LiveMatchScreen({ navigation }: any) {
       else if (p1 === "0" && p2 === "0") announceScore(`Game ${next.players[playerIndex]}`);
       else announceScore(`${p1}, ${p2}`);
     }
+  };
+
+  const handleUndo = () => {
+    if (history.length === 0 || !match) return;
+    const previous = history[history.length - 1];
+    setMatch(previous);
+    setHistory((prev) => prev.slice(0, -1));
+    syncLiveMatchToFirestore(previous);
+    announceScore("Score undone");
   };
 
   const recordStat = (type: "aces" | "winners", playerIndex: 0 | 1) => {
@@ -152,6 +172,13 @@ export default function LiveMatchScreen({ navigation }: any) {
             className={`p-3 rounded-full shadow-sm ${voiceEnabled ? "bg-tennis-lime" : "bg-gray-200"}`}
           >
             <Volume2 size={18} color="#1e2b11" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={handleUndo}
+            disabled={history.length === 0}
+            className={`p-3 rounded-full border shadow-sm ${history.length > 0 ? "bg-white border-tennis-border" : "bg-gray-100 border-gray-200 opacity-50"}`}
+          >
+            <Undo2 size={18} color="#1e2b11" />
           </TouchableOpacity>
           <TouchableOpacity onPress={handleReset} className="p-3 bg-white rounded-full border border-tennis-border shadow-sm">
             <RotateCcw size={18} color="#1e2b11" />

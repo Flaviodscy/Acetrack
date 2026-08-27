@@ -2,11 +2,11 @@ import React, { useEffect, useState } from "react";
 import { View, Text, TextInput, TouchableOpacity, Image, ScrollView, Alert, ActivityIndicator } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as ImagePicker from "expo-image-picker";
-import { Camera, Save } from "lucide-react-native";
-import { usePlayerProfile } from "../hooks/usePlayerProfile";
+import { Camera, Save, BrainCircuit, Sparkles, Watch, MapPin } from "lucide-react-native";
+import { usePlayerProfile } from "../context/ProfileContext";
 import type { UserProfile } from "../types/domain";
 
-export default function ProfileScreen() {
+export default function ProfileScreen({ navigation }: any) {
   const { profile, loading, saveProfile } = usePlayerProfile();
   const [draft, setDraft] = useState<UserProfile | null>(null);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
@@ -156,7 +156,7 @@ export default function ProfileScreen() {
           activeOpacity={0.85}
           onPress={handleSave}
           disabled={isSaving}
-          className="bg-tennis-lime py-4 rounded-2xl flex-row items-center justify-center space-x-2 shadow-md mb-12"
+          className="bg-tennis-lime py-4 rounded-2xl flex-row items-center justify-center space-x-2 shadow-md mb-8"
         >
           {isSaving ? (
             <ActivityIndicator size="small" color="#1e2b11" />
@@ -167,6 +167,53 @@ export default function ProfileScreen() {
             </>
           )}
         </TouchableOpacity>
+
+        <Text className="text-xs font-black text-tennis-sub uppercase tracking-wider mb-3">Player Toolbox</Text>
+        <View className="flex-row flex-wrap justify-between mb-12">
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => navigation.navigate("AiInsights")}
+            className="w-[48%] bg-white p-4 rounded-3xl border border-tennis-border items-center space-y-1.5 shadow-sm mb-3"
+          >
+            <View className="w-12 h-12 rounded-full bg-tennis-lime/20 items-center justify-center">
+              <BrainCircuit size={22} color="#1e2b11" />
+            </View>
+            <Text className="font-black text-tennis-dark text-xs">AI Insights</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => navigation.navigate("Poster")}
+            className="w-[48%] bg-white p-4 rounded-3xl border border-tennis-border items-center space-y-1.5 shadow-sm mb-3"
+          >
+            <View className="w-12 h-12 rounded-full bg-tennis-lime/20 items-center justify-center">
+              <Sparkles size={22} color="#1e2b11" />
+            </View>
+            <Text className="font-black text-tennis-dark text-xs">AI Poster</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => navigation.navigate("Watch")}
+            className="w-[48%] bg-white p-4 rounded-3xl border border-tennis-border items-center space-y-1.5 shadow-sm mb-3"
+          >
+            <View className="w-12 h-12 rounded-full bg-tennis-lime/20 items-center justify-center">
+              <Watch size={22} color="#1e2b11" />
+            </View>
+            <Text className="font-black text-tennis-dark text-xs">Watch Sync</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => navigation.navigate("Courts")}
+            className="w-[48%] bg-white p-4 rounded-3xl border border-tennis-border items-center space-y-1.5 shadow-sm"
+          >
+            <View className="w-12 h-12 rounded-full bg-tennis-lime/20 items-center justify-center">
+              <MapPin size={22} color="#1e2b11" />
+            </View>
+            <Text className="font-black text-tennis-dark text-xs">Find Courts</Text>
+          </TouchableOpacity>
+        </View>
       </ScrollView>
     </SafeAreaView>
   );

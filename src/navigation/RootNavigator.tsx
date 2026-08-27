@@ -1,5 +1,6 @@
 import React from "react";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
+import { createStackNavigator } from "@react-navigation/stack";
 import { Home, MapPin, Users, Play, User, Watch, Sparkles, BrainCircuit, Trophy, BarChart3 } from "lucide-react-native";
 
 import HomeScreen from "../screens/HomeScreen";
@@ -12,10 +13,12 @@ import MatchPosterScreen from "../screens/MatchPosterScreen";
 import AiCoachScreen from "../screens/AiCoachScreen";
 import LadderRankingsScreen from "../screens/LadderRankingsScreen";
 import MatchAnalyticsScreen from "../screens/MatchAnalyticsScreen";
+import AiInsightsScreen from "../screens/AiInsightsScreen";
 
 const Tab = createBottomTabNavigator();
+const Stack = createStackNavigator();
 
-export default function RootNavigator() {
+function TabNavigator() {
   return (
     <Tab.Navigator
       screenOptions={{
@@ -44,14 +47,6 @@ export default function RootNavigator() {
         }}
       />
       <Tab.Screen
-        name="Courts"
-        component={CourtFinderScreen}
-        options={{
-          tabBarLabel: "Courts",
-          tabBarIcon: ({ color, size }) => <MapPin color={color} size={19} />,
-        }}
-      />
-      <Tab.Screen
         name="Live"
         component={LiveMatchScreen}
         options={{
@@ -76,30 +71,6 @@ export default function RootNavigator() {
         }}
       />
       <Tab.Screen
-        name="Coach"
-        component={AiCoachScreen}
-        options={{
-          tabBarLabel: "AI Coach",
-          tabBarIcon: ({ color, size }) => <BrainCircuit color={color} size={19} />,
-        }}
-      />
-      <Tab.Screen
-        name="Poster"
-        component={MatchPosterScreen}
-        options={{
-          tabBarLabel: "Poster",
-          tabBarIcon: ({ color, size }) => <Sparkles color={color} size={19} />,
-        }}
-      />
-      <Tab.Screen
-        name="Watch"
-        component={WatchWorkoutScreen}
-        options={{
-          tabBarLabel: "Watch",
-          tabBarIcon: ({ color, size }) => <Watch color={color} size={19} />,
-        }}
-      />
-      <Tab.Screen
         name="Profile"
         component={ProfileScreen}
         options={{
@@ -108,6 +79,19 @@ export default function RootNavigator() {
         }}
       />
     </Tab.Navigator>
+  );
+}
+
+export default function RootNavigator() {
+  return (
+    <Stack.Navigator screenOptions={{ headerShown: false }}>
+      <Stack.Screen name="Main" component={TabNavigator} />
+      <Stack.Screen name="AiInsights" component={AiInsightsScreen} />
+      <Stack.Screen name="Coach" component={AiCoachScreen} />
+      <Stack.Screen name="Poster" component={MatchPosterScreen} />
+      <Stack.Screen name="Watch" component={WatchWorkoutScreen} />
+      <Stack.Screen name="Courts" component={CourtFinderScreen} />
+    </Stack.Navigator>
   );
 }
 
