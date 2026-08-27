@@ -32,7 +32,7 @@ export default function LiveMatchScreen({ navigation }: any) {
         if (savedId) {
           setMatchId(savedId);
         }
-        setMatch(createMatch([player1Name, player2Name]));
+        setMatch(createMatch([player1Name, player2Name], {}));
       })();
     }
   }, [loading, player1Name, player2Name]);
