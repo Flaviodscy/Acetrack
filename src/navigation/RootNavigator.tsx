@@ -1,6 +1,6 @@
 import React from "react";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
-import { createStackNavigator } from "@react-navigation/stack";
+import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { Home, MapPin, Users, Play, User, Watch, Sparkles, BrainCircuit, Trophy, BarChart3 } from "lucide-react-native";
 
 import HomeScreen from "../screens/HomeScreen";
@@ -16,7 +16,7 @@ import MatchAnalyticsScreen from "../screens/MatchAnalyticsScreen";
 import AiInsightsScreen from "../screens/AiInsightsScreen";
 
 const Tab = createBottomTabNavigator();
-const Stack = createStackNavigator();
+const Stack = createNativeStackNavigator();
 
 function TabNavigator() {
   return (

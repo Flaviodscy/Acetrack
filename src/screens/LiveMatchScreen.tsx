@@ -28,11 +28,11 @@ export default function LiveMatchScreen({ navigation }: any) {
   useEffect(() => {
     if (!loading) {
       (async () => {
-        const savedId = await Storage.getItem<string>("acetrack:live_match_id");
+        const savedId = await Storage.getItem<string>("acetrack:live_match_id", "");
         if (savedId) {
           setMatchId(savedId);
         }
-        setMatch(createMatch([player1Name, player2Name], {}));
+        setMatch(createMatch([player1Name, player2Name]));
       })();
     }
   }, [loading, player1Name, player2Name]);
