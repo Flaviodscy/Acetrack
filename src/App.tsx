@@ -97,6 +97,16 @@ import {
 } from "./backend/socialRepository";
 import { usePersistentState } from "./hooks/usePersistentState";
 import { getCoachInsights, type CoachInsightKind } from "./lib/coachInsights";
+import { getLiveStats } from "./lib/liveStats";
+import {
+  getLiveBroadcastUrl,
+  publishLiveBroadcast,
+  startLiveBroadcast
+} from "./backend/liveBroadcastRepository";
+import { AiCameraPanel } from "./components/AiCameraPanel";
+import { CameraClipsSection } from "./components/CameraClipsSection";
+import { LiveSpectatorScreen } from "./components/LiveSpectatorScreen";
+import { LiveStatsCard } from "./components/LiveStatsCard";
 import { createMatch, getCompletedSets, getFinalScore, getPointDisplay, scorePoint, undoPoint, type MatchState, type MatchSnapshot } from "./lib/tennisScoring";
 import type { AdminUserProfile, HighlightClip, HighlightTag, MatchRecord, NearbyPlayer, UserProfile } from "./types/domain";
 import { playRacketHit, playCrowdCheer, playAceChime, playBallBounce } from "./lib/audioSynth";
@@ -124,7 +134,7 @@ type PointTag = {
   winnerPlayer?: 0 | 1;
   errorPlayer?: 0 | 1;
   shot?: string;
-  source?: "remote" | "tap" | "voice";
+  source?: "remote" | "tap" | "voice" | "ai";
 };
 type VoicePrompt = {
   action: "point" | "ace" | "winner" | "error";
@@ -250,7 +260,12 @@ export default function App() {
   const [lastAnimatedActionId, setLastAnimatedActionId] = useState("");
   const [clippedHighlights, setClippedHighlights] = usePersistentState<HighlightClip[]>("acetrack:clipped-highlights", []);
   const [currentMatchId, setCurrentMatchId] = usePersistentState<string>("acetrack:current-match-id", crypto.randomUUID());
+  const [liveBroadcastId, setLiveBroadcastId] = usePersistentState<string>("acetrack:live-broadcast-id", "");
+  const [showAiCamera, setShowAiCamera] = useState(false);
+  const [clipsVersion, setClipsVersion] = useState(0);
+  const [broadcastBusy, setBroadcastBusy] = useState(false);
   const remoteParams = useMemo(() => getRemoteRouteParams(), []);
+  const watchId = useMemo(() => getWatchParam(), []);
   const hydratedUserRef = useRef<string | undefined>(undefined);
   const handledRemoteCommandIdsRef = useRef(new Set<string>());
   const matchRef = useRef(match);
@@ -865,12 +880,132 @@ export default function App() {
     setMatchMode("setup");
     setSaveStatus("");
     resetRemoteScoring();
+    setLiveBroadcastId("");
+    setShowAiCamera(false);
     setCurrentMatchId(crypto.randomUUID());
     pointTagsRef.current = [];
     setPointTags([]);
     clearPendingScoringTags();
     setScreen("live");
   }
+
+  async function goLiveBroadcast() {
+    if (broadcastBusy) return;
+    setBroadcastBusy(true);
+    try {
+      const activeUser = appUser ?? await getCurrentAppUser();
+      setAppUser(activeUser);
+      if (activeUser.mode !== "firebase") {
+        showMessage("Live link needs a Firebase sign-in.");
+        return;
+      }
+      const id = await startLiveBroadcast(activeUser.id, match.players, {
+        pointDisplay: getPointDisplay(match),
+        sets: getCompletedSets(match),
+        currentGames: match.currentSet.games,
+        server: match.server,
+        tiebreak: match.tiebreak,
+        winner: match.winner,
+        status: match.winner !== undefined ? "finished" : "live",
+        elapsedLabel: elapsedMatchTime,
+        stats: getLiveStats(match, matchStats)
+      });
+      setLiveBroadcastId(id);
+      showMessage("Live link is active — share it with friends!");
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error ?? "");
+      showMessage(`Live link failed: ${detail || "unable to start"}`);
+    } finally {
+      setBroadcastBusy(false);
+    }
+  }
+
+  async function stopLiveBroadcast() {
+    if (!liveBroadcastId) return;
+    const id = liveBroadcastId;
+    setLiveBroadcastId("");
+    try {
+      if (appUser?.mode === "firebase") {
+        await publishLiveBroadcast({
+          id,
+          ownerUserId: appUser.id,
+          players: match.players,
+          pointDisplay: getPointDisplay(match),
+          sets: getCompletedSets(match),
+          currentGames: match.currentSet.games,
+          server: match.server,
+          tiebreak: match.tiebreak,
+          winner: match.winner,
+          status: "finished",
+          elapsedLabel: elapsedMatchTime,
+          stats: getLiveStats(match, matchStats),
+          updatedAt: new Date().toISOString()
+        });
+      }
+      showMessage("Live link stopped");
+    } catch {
+      showMessage("Live link stopped locally");
+    }
+  }
+
+  async function copyLiveBroadcastLink() {
+    if (!liveBroadcastId) return;
+    const url = getLiveBroadcastUrl(liveBroadcastId);
+    try {
+      await navigator.clipboard.writeText(url);
+      showMessage("Live link copied!");
+    } catch {
+      showMessage(url);
+    }
+  }
+
+  async function shareLiveBroadcastLink() {
+    if (!liveBroadcastId) return;
+    const url = getLiveBroadcastUrl(liveBroadcastId);
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `${match.players[0]} vs ${match.players[1]} — Live on AceTrack`,
+          url
+        });
+        return;
+      } catch {
+        // Fall back to clipboard
+      }
+    }
+    await copyLiveBroadcastLink();
+  }
+
+  useEffect(() => {
+    if (!liveBroadcastId || !appUser || appUser.mode !== "firebase") return;
+    if (screen !== "live" && screen !== "complete") return;
+
+    const timer = window.setTimeout(() => {
+      const lastTag = pointTagsRef.current.at(-1);
+      const status = match.winner !== undefined || screen === "complete" ? "finished" : "live";
+      publishLiveBroadcast({
+        id: liveBroadcastId,
+        ownerUserId: appUser.id,
+        players: match.players,
+        pointDisplay: getPointDisplay(match),
+        sets: getCompletedSets(match),
+        currentGames: match.currentSet.games,
+        server: match.server,
+        tiebreak: match.tiebreak,
+        winner: match.winner,
+        status,
+        elapsedLabel: elapsedMatchTime,
+        lastPoint: lastTag?.shot ? `Last point: ${lastTag.shot}` : undefined,
+        stats: getLiveStats(match, matchStats),
+        updatedAt: new Date().toISOString()
+      }).catch((error) => {
+        const detail = error instanceof Error ? error.message : String(error ?? "");
+        showMessage(`Live link failed: ${detail || "sync error"}`);
+      });
+    }, 400);
+
+    return () => window.clearTimeout(timer);
+  }, [match, matchStats, liveBroadcastId, elapsedMatchTime, screen, appUser]);
 
   function startChallenge(playerName: string, playerId = "") {
     const nextOptions = normalizeMatchOptions({
@@ -1299,6 +1434,10 @@ export default function App() {
     return <RemoteScoringScreen params={remoteParams} />;
   }
 
+  if (watchId) {
+    return <LiveSpectatorScreen broadcastId={watchId} />;
+  }
+
   if (authPhase === "loading") {
     return (
       <main className="app-shell">
@@ -1362,7 +1501,13 @@ export default function App() {
         )}
         {screen === "live" && matchMode === "playing" && (
           <LiveMatchScreen
+            aiCameraOpen={showAiCamera}
+            currentMatchId={currentMatchId}
             isVoiceListening={isVoiceListening}
+            liveBroadcastBusy={broadcastBusy}
+            liveBroadcastUrl={liveBroadcastId ? getLiveBroadcastUrl(liveBroadcastId) : ""}
+            match={match}
+            matchStats={matchStats}
             matchWinner={match.winner}
             options={matchOptions}
             playerNames={match.players}
@@ -1376,9 +1521,19 @@ export default function App() {
             sets={sets}
             elapsedTime={elapsedMatchTime}
             onAction={showMessage}
+            onAiClipSaved={() => {
+              setClipsVersion((v) => v + 1);
+              showMessage("Clip saved to Replay Clips");
+            }}
+            onAiConfirmPoint={(player) => addPoint(player, { source: "ai" })}
+            onCopyLiveLink={copyLiveBroadcastLink}
+            onGoLive={goLiveBroadcast}
             onPoint={addPoint}
             onAceTag={toggleAceTag}
             onSoundToggle={toggleSound}
+            onShareLiveLink={shareLiveBroadcastLink}
+            onStopLive={stopLiveBroadcast}
+            onToggleAiCamera={() => setShowAiCamera((open) => !open)}
             onVoiceRefereeToggle={toggleVoiceReferee}
             onUndo={undoMatchAction}
             onComplete={() => setScreen("complete")}
@@ -1422,6 +1577,7 @@ export default function App() {
         {screen === "highlights" && (
           <HighlightsScreen
             activeFilter={activeFilter}
+            clipsVersion={clipsVersion}
             currentMatch={match}
             matchRecords={matchRecords}
             matchRecordsStatus={matchRecordsStatus}
@@ -1908,7 +2064,13 @@ function MatchSetupScreen({
 }
 
 function LiveMatchScreen({
+  aiCameraOpen,
+  currentMatchId,
   isVoiceListening,
+  liveBroadcastBusy,
+  liveBroadcastUrl,
+  match,
+  matchStats,
   options,
   playerNames,
   pendingAce,
@@ -1922,9 +2084,16 @@ function LiveMatchScreen({
   elapsedTime,
   matchWinner,
   onAction,
+  onAiClipSaved,
+  onAiConfirmPoint,
   onAceTag,
+  onCopyLiveLink,
+  onGoLive,
   onPoint,
   onSoundToggle,
+  onShareLiveLink,
+  onStopLive,
+  onToggleAiCamera,
   onVoiceRefereeToggle,
   onUndo,
   onComplete,
@@ -1940,7 +2109,13 @@ function LiveMatchScreen({
   onShowWatchSimulator,
   onClipPoint
 }: {
+  aiCameraOpen: boolean;
+  currentMatchId: string;
   isVoiceListening: boolean;
+  liveBroadcastBusy: boolean;
+  liveBroadcastUrl: string;
+  match: MatchState;
+  matchStats: MatchStatsInput;
   options: MatchOptions;
   playerNames: [string, string];
   pendingAce?: 0 | 1;
@@ -1954,9 +2129,16 @@ function LiveMatchScreen({
   elapsedTime: string;
   matchWinner?: 0 | 1;
   onAction: (message: string) => void;
+  onAiClipSaved: () => void;
+  onAiConfirmPoint: (player: 0 | 1) => void;
   onAceTag: (player: 0 | 1) => void;
+  onCopyLiveLink: () => void;
+  onGoLive: () => void;
   onPoint: (player: 0 | 1) => void;
   onSoundToggle: () => void;
+  onShareLiveLink: () => void;
+  onStopLive: () => void;
+  onToggleAiCamera: () => void;
   onVoiceRefereeToggle: () => void;
   onUndo: () => void;
   onComplete: () => void;
@@ -2005,6 +2187,9 @@ function LiveMatchScreen({
           <button className={options.voiceEnabled ? "audio-toggle-active" : "audio-toggle-muted"} onClick={onVoiceRefereeToggle} title="Toggle Voice Umpire">
             {options.voiceEnabled ? <Mic size={14} /> : <MicOff size={14} />}
           </button>
+          <button className={aiCameraOpen ? "audio-toggle-active" : ""} onClick={onToggleAiCamera} title="AI Camera">
+            <Video size={14} /> AI Camera
+          </button>
           <button onClick={onNewMatch}><Play size={14} /> New</button>
           <button onClick={onExit}><LogOut size={14} /> Exit</button>
           <button className="danger" onClick={onEndMatch}><Trophy size={14} /> End</button>
@@ -2034,6 +2219,47 @@ function LiveMatchScreen({
         <span>{pendingAce !== undefined ? <Zap size={16} /> : <Radio size={16} />} {scoringStatus}</span>
         <strong><Clock3 size={16} /> {elapsedTime}</strong>
       </div>
+      {aiCameraOpen && (
+        <AiCameraPanel
+          matchId={currentMatchId}
+          playerNames={playerNames}
+          scoreLabel={getLiveScoreSummary(match)}
+          onClipSaved={onAiClipSaved}
+          onClose={onToggleAiCamera}
+          onConfirmPoint={onAiConfirmPoint}
+        />
+      )}
+      <LiveStatsCard
+        match={match}
+        matchStats={matchStats}
+        momentumChart={<MomentumChart history={match.history} finalState={match} />}
+      />
+      <article className="live-link-card">
+        <div className="live-link-copy">
+          <p className="eyebrow">
+            <Radio size={14} /> Live link
+            {liveBroadcastUrl && <span className="live-link-active-pill">Live</span>}
+          </p>
+          <strong>
+            {liveBroadcastUrl ? "Spectators can follow every point live." : "Share a live scoreboard link."}
+          </strong>
+        </div>
+        <div className="live-link-actions">
+          {!liveBroadcastUrl ? (
+            <button className="hero-action compact" disabled={liveBroadcastBusy} onClick={onGoLive}>
+              <Radio size={15} /> {liveBroadcastBusy ? "Starting…" : "Go live"}
+            </button>
+          ) : (
+            <>
+              <button className="ghost-button" onClick={onCopyLiveLink}>Copy link</button>
+              <button className="hero-action compact" onClick={onShareLiveLink}>
+                <Share2 size={15} /> Share
+              </button>
+              <button className="ghost-button danger-text" onClick={onStopLive}>Stop</button>
+            </>
+          )}
+        </div>
+      </article>
       <article className="watch-remote-card">
         <div>
           <p className="eyebrow"><Radio size={14} /> Watch remote</p>
@@ -2114,6 +2340,10 @@ function LiveMatchScreen({
         <button className="match-action utility" onClick={() => onClipPoint()}>
           <span className="action-icon"><Camera size={24} /></span>
           <span className="action-label">Clip point</span>
+        </button>
+        <button className={aiCameraOpen ? "match-action utility active" : "match-action utility"} onClick={onToggleAiCamera}>
+          <span className="action-icon"><Video size={24} /></span>
+          <span className="action-label">AI Camera</span>
         </button>
       </div>
 
@@ -2236,6 +2466,7 @@ function CompleteScreen({
 
 function HighlightsScreen({
   activeFilter,
+  clipsVersion,
   currentMatch,
   matchRecords,
   matchRecordsStatus,
@@ -2247,6 +2478,7 @@ function HighlightsScreen({
   soundEnabled
 }: {
   activeFilter: string;
+  clipsVersion: number;
   currentMatch: MatchState;
   matchRecords: MatchRecord[];
   matchRecordsStatus: string;
@@ -2500,7 +2732,13 @@ function HighlightsScreen({
             )}
           </div>
         ) : (
-          <div className="highlight-grid clips-grid">
+          <div className="clips-tab-sections">
+            <CameraClipsSection clipsVersion={clipsVersion} onAction={onAction} />
+
+            <div className="section-row">
+              <h2>Animated point replays (illustrative)</h2>
+            </div>
+            <div className="highlight-grid clips-grid">
             {filteredClips.map((clip) => (
               <article className="highlight-card clip-card" key={clip.id} onClick={() => setSelectedClip(clip)}>
                 <div className="thumb clip-thumb">
@@ -2527,9 +2765,10 @@ function HighlightsScreen({
               <EmptyState
                 icon={Camera}
                 message="Clip moments during live matches (Aces or Winners) to see them here."
-                title="No clips found"
+                title="No animated replays yet"
               />
             )}
+            </div>
           </div>
         )}
       </div>
@@ -4526,6 +4765,11 @@ function BottomNav({ active, isAdmin, onNavigate }: { active: Screen; isAdmin: b
 
 function MenuIcon() {
   return <span className="menu-lines" aria-hidden="true"><i /><i /><i /></span>;
+}
+
+function getWatchParam(): string | undefined {
+  const value = new URLSearchParams(window.location.search).get("watch")?.trim();
+  return value || undefined;
 }
 
 function getRemoteRouteParams(): RemoteRouteParams | undefined {
