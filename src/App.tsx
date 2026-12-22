@@ -96,6 +96,7 @@ import {
   type SocialProfileSnapshot
 } from "./backend/socialRepository";
 import { usePersistentState } from "./hooks/usePersistentState";
+import { getCoachInsights, type CoachInsightKind } from "./lib/coachInsights";
 import { createMatch, getCompletedSets, getFinalScore, getPointDisplay, scorePoint, undoPoint, type MatchState, type MatchSnapshot } from "./lib/tennisScoring";
 import type { AdminUserProfile, HighlightClip, HighlightTag, MatchRecord, NearbyPlayer, UserProfile } from "./types/domain";
 import { playRacketHit, playCrowdCheer, playAceChime, playBallBounce } from "./lib/audioSynth";
@@ -1337,6 +1338,7 @@ export default function App() {
         <CourtLines />
         {screen === "home" && (
           <HomeScreen
+            currentUserId={appUser?.id}
             incomingChallenges={incomingChallenges}
             matchRecords={matchRecords}
             matchRecordsStatus={matchRecordsStatus}
@@ -1441,7 +1443,6 @@ export default function App() {
             onStartChallenge={startChallenge}
             onSocialChanged={() => appUser && refreshIncomingActions(appUser.id)}
             onTab={setSocialTab}
-            onReceiveLocalPoke={(action) => setIncomingActions((current) => [action, ...current])}
           />
         )}
         {screen === "profile" && (
@@ -1499,6 +1500,7 @@ export default function App() {
 }
 
 function HomeScreen({
+  currentUserId,
   incomingChallenges,
   matchRecords,
   matchRecordsStatus,
@@ -1509,6 +1511,7 @@ function HomeScreen({
   onNavigate,
   onStartMatch
 }: {
+  currentUserId?: string;
   incomingChallenges: SocialAction[];
   matchRecords: MatchRecord[];
   matchRecordsStatus: string;
@@ -1586,10 +1589,97 @@ function HomeScreen({
 
       <article className="progress-card">
         <Metric label="Matches Played" value={String(stats.played)} />
-        <div className="progress-ring">{stats.winRate}%</div>
+        <div
+          className="progress-ring"
+          style={{ "--progress": `${stats.winRate}%` } as React.CSSProperties}
+          aria-label={`Win rate ${stats.winRate}%`}
+        >
+          <span>{stats.winRate}%</span>
+        </div>
         <Metric label="Games Won" value={String(stats.gamesWon)} />
       </article>
+
+      <CoachCard
+        ownerUserId={currentUserId}
+        records={matchRecords}
+        onStartMatch={onStartMatch}
+      />
     </section>
+  );
+}
+
+function CoachCard({
+  records,
+  ownerUserId,
+  onStartMatch
+}: {
+  records: MatchRecord[];
+  ownerUserId?: string;
+  onStartMatch: () => void;
+}) {
+  const report = useMemo(() => getCoachInsights(records, ownerUserId), [records, ownerUserId]);
+  const badgeLabel: Record<CoachInsightKind, string> = {
+    focus: "Focus",
+    strength: "Strength",
+    info: "Note"
+  };
+
+  return (
+    <article className="coach-card">
+      <div className="section-row">
+        <div>
+          <h2>Coach insights</h2>
+          {report.sampleSize > 0 && (
+            <p className="coach-subtitle">
+              Based on your last {report.sampleSize} saved match{report.sampleSize === 1 ? "" : "es"}
+            </p>
+          )}
+        </div>
+        <span className="coach-icon" aria-hidden="true">
+          <Target size={18} />
+        </span>
+      </div>
+
+      {report.sampleSize === 0 ? (
+        <EmptyState
+          actionLabel="Start Match"
+          icon={Dumbbell}
+          message="Play and save a match to unlock coaching"
+          title="No coaching notes yet"
+          onAction={onStartMatch}
+        />
+      ) : (
+        <div className="coach-body">
+          <p className="coach-headline">{report.headline}</p>
+          {report.insights.length > 0 && (
+            <ul className="coach-insight-list">
+              {report.insights.map((insight) => (
+                <li className={`coach-insight is-${insight.kind}`} key={insight.id}>
+                  <span className={`coach-pill is-${insight.kind}`}>{badgeLabel[insight.kind]}</span>
+                  <div className="coach-insight-copy">
+                    <strong>{insight.title}</strong>
+                    <p>{insight.detail}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          {report.drill && (
+            <div className="coach-drill">
+              <div className="coach-drill-head">
+                <Dumbbell size={16} />
+                <strong>Recommended drill: {report.drill.title}</strong>
+              </div>
+              <ol className="coach-drill-steps">
+                {report.drill.steps.map((step, index) => (
+                  <li key={index}>{step}</li>
+                ))}
+              </ol>
+            </div>
+          )}
+        </div>
+      )}
+    </article>
   );
 }
 
@@ -2463,8 +2553,7 @@ function SocialScreen({
   onAwardXp,
   onStartChallenge,
   onSocialChanged,
-  onTab,
-  onReceiveLocalPoke
+  onTab
 }: {
   activeTab: string;
   appUser?: AppUser;
@@ -2474,7 +2563,6 @@ function SocialScreen({
   onStartChallenge: (playerName: string, playerId?: string) => void;
   onSocialChanged: () => void;
   onTab: (tab: string) => void;
-  onReceiveLocalPoke: (action: SocialAction) => void;
 }) {
   const [nearbyStatus, setNearbyStatus] = useState("Share GPS to find friends nearby");
   const [nearbyList, setNearbyList] = useState<NearbyPlayer[]>([]);
@@ -2996,26 +3084,9 @@ function SocialScreen({
 
   async function pokePlayer(player: SocialProfileSnapshot, playerId: string) {
     const activeUser = appUser ?? await getCurrentAppUser();
-    const result = await sendSocialAction("poke", activeUser.id, profile, playerId, player);
+    await sendSocialAction("poke", activeUser.id, profile, playerId, player);
     onAction(`Poked ${player.name}`);
     onSocialChanged();
-
-    if (result.mode === "local") {
-      window.setTimeout(() => {
-        const mockPoke: SocialAction = {
-          id: crypto.randomUUID(),
-          createdAt: new Date().toISOString(),
-          fromProfile: player,
-          fromUserId: playerId,
-          status: "pending",
-          toProfile: toSocialProfile(profile),
-          toUserId: activeUser.id,
-          type: "poke",
-          updatedAt: new Date().toISOString()
-        };
-        onReceiveLocalPoke(mockPoke);
-      }, 2500);
-    }
   }
 
   async function acceptRequest(request: FriendRequest) {
@@ -4631,26 +4702,32 @@ function announceScore(next: MatchState, players: [string, string], tag: PointTa
     }
   }
 
-  // 2. Determine game/set/match status
+  // 2. Determine game/set/match status.
+  // `sets` only holds completed sets; `currentSet` is the set in progress.
+  // After a completed game: pointScore resets to [0, 0].
+  // After a completed set: pointScore and currentSet.games are both [0, 0] and `sets` grew.
+  const pointScoreReset = next.pointScore[0] === 0 && next.pointScore[1] === 0;
+  const setJustCompleted = pointScoreReset &&
+    next.sets.length > 0 &&
+    next.currentSet.games[0] === 0 && next.currentSet.games[1] === 0;
+
   if (next.winner !== undefined) {
     const winnerName = players[next.winner];
     announcement += `Game, set, and match, ${winnerName}.`;
-  } else if (next.sets[next.sets.length - 1].winner !== undefined) {
+  } else if (setJustCompleted) {
     const setWinnerIndex = next.sets[next.sets.length - 1].winner;
     const winnerName = players[setWinnerIndex!];
     const setNum = next.sets.length;
     const setWord = setNum === 1 ? "first" : setNum === 2 ? "second" : "third";
     announcement += `Game and ${setWord} set, ${winnerName}.`;
-  } else if (next.pointScore[0] === 0 && next.pointScore[1] === 0) {
+  } else if (pointScoreReset) {
     // Game was just completed
-    const activeSet = next.sets[next.sets.length - 1];
-    const games = activeSet.games;
+    const games = next.currentSet.games;
     announcement += `Game, ${players[scorer]}. `;
     announcement += `The score is ${games[0]} games to ${games[1]}.`;
   } else {
     // Normal score within a game
-    const activeSet = next.sets[next.sets.length - 1];
-    if (activeSet.tiebreak) {
+    if (next.currentSet.tiebreak) {
       const tbPoints = next.pointScore;
       announcement += `${tbPoints[0]} - ${tbPoints[1]}.`;
     } else {
@@ -6416,7 +6493,7 @@ function SkillsRadarChart({
       const y = cy + R * scale * Math.sin(angle);
       points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
     }
-    return points.join(" L ") + " Z";
+    return "M " + points.join(" L ") + " Z";
   });
 
   const userPoints: string[] = [];
@@ -6428,7 +6505,7 @@ function SkillsRadarChart({
     const y = cy + R * scale * Math.sin(angle);
     userPoints.push(`${x.toFixed(1)},${y.toFixed(1)}`);
   }
-  const userPath = userPoints.join(" L ") + " Z";
+  const userPath = "M " + userPoints.join(" L ") + " Z";
 
   const proPoints: string[] = [];
   for (let i = 0; i < N; i++) {
@@ -6439,7 +6516,7 @@ function SkillsRadarChart({
     const y = cy + R * scale * Math.sin(angle);
     proPoints.push(`${x.toFixed(1)},${y.toFixed(1)}`);
   }
-  const proPath = proPoints.join(" L ") + " Z";
+  const proPath = "M " + proPoints.join(" L ") + " Z";
 
   const labelOffsets = [
     { x: 0, y: -12 },
