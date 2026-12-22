@@ -1,14 +1,17 @@
 # AceTrack Production Guide
 
-Last updated: 2026-08-13
+Last updated: 2026-12-22
 
 ## What is ready now
 
 - Web build: `npm run build` (Vite + TypeScript)
-- Tests: `npm test`
+- Tests: `npm test` (15 passing: tennis scoring + coach insights)
 - Firebase project: `acetrack-flavio`
 - Shared env loader: `src/config/firebaseEnv.ts` (reads `VITE_*` for web and `EXPO_PUBLIC_*` for Expo)
 - Mobile profile hook: `src/hooks/usePlayerProfile.ts` (Firebase + local cache)
+- Coach insights: `src/lib/coachInsights.ts` — deterministic rule-based coaching derived from saved match history (no browser LLM key needed)
+- Firestore rules: restored `9f787da^` rules covering social, nearby locations, player directory, and watch remote scoring; fixed `isAdmin()` (`request.auth.token.email`), tightened profile reads to owner/admin, and fixed `tournaments` create ownership checks
+- Repo hygiene: `.env` is untracked and ignored (rotate previously committed NVIDIA key and restrict Maps key)
 
 ## 1. Environment
 
