@@ -1,73 +1,258 @@
 rules_version = '2';
 
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Project: acetrack-flavio
+//
+// Collection: users/{userId}/matches/{matchId}
+//   - id: string
+//   - userId: string (owner user ID; must match path userId for shared writes)
+//   - participantUserIds: list<string> (optional; required for cross-user shared writes)
+//   - sideUserIds: list<string> (optional)
+//   - createdAt: string (ISO 8601)
+//   - players: list<string>
+//   - winner: string (optional)
+//   - finalScore, durationLabel: string
+//   - sets: list<map>, scoringState: map, stats: map
+//   - feedback, opponentFeedback: map (optional)
+//   - clips: list<map> (optional)
+//
+// Collection: users/{userId}/profile/{profileId} (doc ID typically "main")
+//   - name, shortName, avatar, portrait, location, rating, hand, favoritePro, xpText: string
+//   - avatarUrl, photoDataUrl, email, updatedAt: string (optional)
+//   - accountType: "managed" | "registered" (optional)
+//   - level, xp: number
+//   - homeArea, engagement, skillVotes, equipment: map
+//   - skills: list
+//
+// Collection: publicLocations/{userId}
+//   - lat, lng: number
+//   - accuracy: number (optional)
+//   - profile: map (avatar, level, name, portrait, rating)
+//   - source: string ("aceTrackGps")
+//   - updatedAt: string (ISO 8601)
+//
+// Collection: publicProfiles/{userId}
+//   - id, name, avatar, portrait, location, rating, searchName, updatedAt: string
+//   - level, points: number
+//
+// Collection: socialRequests/{requestId}
+//   - id, fromUserId, toUserId, createdAt, updatedAt: string
+//   - status: "accepted" | "declined" | "pending"
+//   - fromProfile, toProfile: map
+//
+// Collection: friendships/{friendshipId}
+//   - id, createdAt, updatedAt: string
+//   - userIds: list<string>
+//   - profiles: map
+//
+// Collection: socialActions/{actionId}
+//   - id, fromUserId, toUserId, status, type, createdAt, updatedAt: string
+//   - fromProfile, toProfile: map (used by socialRepository)
+//   - format, note, toPlayerName: string (optional; used by UserMapScreen)
+//
+// Collection: socialMessages/{messageId}
+//   - id, body, friendshipId, fromUserId, toUserId, kind, createdAt, updatedAt: string
+//   - userIds: list<string>
+//   - fromProfile, toProfile: map
+//
+// Collection: matchRemotes/{sessionId}
+//   - id, ownerUserId, token, createdAt, updatedAt: string
+//   - active: bool
+//   - players: list<string>
+//
+// Subcollection: matchRemotes/{sessionId}/commands/{commandId}
+//   - sessionId, token, createdAt: string
+//   - type: "aceA" | "aceB" | "end" | "pointA" | "pointB" | "undo"
+//   - handled: bool (optional), handledAt: string (optional)
+//
+// Collection: tournaments/{tourneyId}
+//   - name: string (required)
+//   - location: string (optional)
+//   - startDate: timestamp (required), endDate: timestamp (optional)
+//   - format: "round_robin" | "knockout" | "league"
+//   - status: "upcoming" | "ongoing" | "completed"
+//   - organizerUserId: string (required; immutable for non-admins)
+//   - createdAt: timestamp
+//
+// Collection: tournamentParticipants/{tourneyId}
+//   - Map keyed by userId: { userId, name?, position, finalRating, matchesPlayed, matchesWon, tournamentWinner, earnedPoints }
+//
+// Collection: playerRankings/{rankingId}
+//   - userId: string
+//   - totalPoints, tournamentsPlayed, tournamentsWon: number
+//   - ratingTrend: "up" | "down" | "stable"
+//   - lastUpdated: timestamp
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
 
-    // === ADMIN FUNCTION ===
-    function isAdmin() {
-      return request.auth != null
-        && request.auth.email == "gorodscyflavio@gmail.com";
-    }
-
-    // === AUTH CHECK ===
     function isAuthenticated() {
       return request.auth != null;
+    }
+
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email == "gorodscyflavio@gmail.com";
     }
 
     function isOwner(userId) {
       return request.auth != null && request.auth.uid == userId;
     }
 
-    // === USER PROFILES ===
-    // Users can read all profiles (for browsing rankings, searching players)
-    match /users/{userId}/profile/main {
-      allow read: if isAuthenticated();
-
-      // Users can only write their OWN profile
-      // Allows updating: avatarUrl, rating, level, name, shortName, location, etc.
-      allow write: if isOwner(userId) && (
-        // Allow these specific fields to be written
-        resource.data.avatarUrl is string
-         || resource.data.rating is string
-         || resource.data.level is number
-         || resource.data.name is string
-         || resource.data.shortName is string
-         || resource.data.location is string
-      );
-
-      // Admin can do anything
-      allow write: if isAdmin();
+    function isParticipant(data) {
+      return request.auth != null
+        && data.userIds is list
+        && request.auth.uid in data.userIds;
     }
 
-    // === TOURNAMENTS ===
+    function canWriteSharedMatchFor(userId) {
+      return request.auth != null
+        && request.resource.data.userId == userId
+        && request.resource.data.participantUserIds is list
+        && request.auth.uid in request.resource.data.participantUserIds
+        && userId in request.resource.data.participantUserIds;
+    }
+
+    function isSocialSender(data) {
+      return request.auth != null
+        && data.fromUserId == request.auth.uid;
+    }
+
+    function isSocialParticipant(data) {
+      return request.auth != null
+        && (data.fromUserId == request.auth.uid || data.toUserId == request.auth.uid);
+    }
+
+    // ===============================================================
+    // Matches
+    // ===============================================================
+
+    match /users/{userId}/matches/{matchId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create, update: if isOwner(userId) || isAdmin() || canWriteSharedMatchFor(userId);
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    // Admin collection-group query used by matchRepository.listRecentMatchRecords()
+    match /{path=**}/matches/{matchId} {
+      allow read: if isAdmin();
+    }
+
+    // ===============================================================
+    // Profiles
+    // ===============================================================
+
+    match /users/{userId}/profile/{profileId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if isOwner(userId) || isAdmin();
+    }
+
+    // Admin collection-group query used by profileRepository.listUserProfiles()
+    match /{path=**}/profile/{profileId} {
+      allow read: if isAdmin();
+    }
+
+    // ===============================================================
+    // Public Discovery (preserved from 9f787da^)
+    // ===============================================================
+
+    match /publicLocations/{userId} {
+      allow read: if request.auth != null;
+      allow write: if isOwner(userId);
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    match /publicProfiles/{userId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if isOwner(userId) || isAdmin();
+    }
+
+    // ===============================================================
+    // Social (preserved from 9f787da^)
+    // ===============================================================
+
+    match /socialRequests/{requestId} {
+      allow read, update, delete: if isSocialParticipant(resource.data) || isAdmin();
+      allow create: if isSocialSender(request.resource.data);
+    }
+
+    match /friendships/{friendshipId} {
+      allow read, update, delete: if isParticipant(resource.data) || isAdmin();
+      allow create: if isParticipant(request.resource.data);
+    }
+
+    match /socialActions/{actionId} {
+      allow read, update, delete: if isSocialParticipant(resource.data) || isAdmin();
+      allow create: if isSocialSender(request.resource.data);
+    }
+
+    match /socialMessages/{messageId} {
+      allow read, update, delete: if isParticipant(resource.data) || isAdmin();
+      allow create: if isSocialSender(request.resource.data)
+        && isParticipant(request.resource.data);
+    }
+
+    // ===============================================================
+    // Watch / Remote Scoring (preserved from 9f787da^)
+    // ===============================================================
+
+    match /matchRemotes/{sessionId} {
+      allow read, update, delete: if isOwner(resource.data.ownerUserId) || isAdmin();
+      allow create: if isOwner(request.resource.data.ownerUserId);
+
+      match /commands/{commandId} {
+        function remoteSession() {
+          return get(/databases/$(database)/documents/matchRemotes/$(sessionId)).data;
+        }
+
+        allow create: if request.resource.data.sessionId == sessionId
+          && request.resource.data.token == remoteSession().token
+          && request.resource.data.type in ["aceA", "aceB", "end", "pointA", "pointB", "undo"];
+        allow read, update, delete: if isAdmin()
+          || (request.auth != null && remoteSession().ownerUserId == request.auth.uid);
+      }
+    }
+
+    // ===============================================================
+    // Tournaments & Rankings
+    // ===============================================================
+
     match /tournaments/{tourneyId} {
-      // Public can read tournaments and participant lists
-      allow read: if isAuthenticated() || true;  // Everyone can read
-
-      // Only admin or tournament organizer can create/update
-      allow create, update: if isAdmin() ||
-        (isAuthenticated() && resource.data.organizerUserId == request.auth.uid);
-
+      allow read: if true;
+      allow create: if isAdmin()
+        || (isAuthenticated() && request.resource.data.organizerUserId == request.auth.uid);
+      allow update: if isAdmin()
+        || (isAuthenticated()
+          && resource.data.organizerUserId == request.auth.uid
+          && request.resource.data.organizerUserId == resource.data.organizerUserId);
       allow delete: if isAdmin();
     }
 
-    // === TOURNAMENT PARTICIPANTS ===
     match /tournamentParticipants/{tourneyId} {
-      // Anyone can read participants list
-      allow read: if isAuthenticated() || true;
-
-      // Authenticated users can create entries (join tournaments)
+      allow read: if true;
       allow create: if isAuthenticated();
-
-      // Admin only can delete/manage
       allow update, delete: if isAdmin();
     }
 
-    // === PLAYER RANKINGS ===
     match /playerRankings/{rankingId} {
-      // Public leaderboard - read-only for everyone authenticated
       allow read: if isAuthenticated();
       allow write: if isAdmin();
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
