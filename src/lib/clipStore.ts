@@ -1,3 +1,10 @@
+export type ClipBounceMeta = {
+  courtX: number;
+  courtY: number;
+  isIn: boolean;
+  marginCm: number;
+};
+
 export type ClipMeta = {
   id: string;
   matchId: string;
@@ -8,6 +15,11 @@ export type ClipMeta = {
   durationMs: number;
   mimeType: string;
   source: "ai-camera";
+  startTimeMs?: number;
+  endTimeMs?: number;
+  shotCount?: number;
+  endReason?: string;
+  bounces?: ClipBounceMeta[];
 };
 
 type StoredClip = ClipMeta & {
