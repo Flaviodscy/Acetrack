@@ -104,15 +104,18 @@ import {
   startLiveBroadcast
 } from "./backend/liveBroadcastRepository";
 import { AiCameraPanel } from "./components/AiCameraPanel";
+import { AiCompanionChat } from "./components/AiCompanionChat";
 import { CameraClipsSection } from "./components/CameraClipsSection";
 import { LiveSpectatorScreen } from "./components/LiveSpectatorScreen";
 import { LiveStatsCard } from "./components/LiveStatsCard";
+import { listClips } from "./lib/clipStore";
+import type { CompanionActionType } from "./lib/aiCompanion";
 import { createMatch, getCompletedSets, getFinalScore, getPointDisplay, scorePoint, undoPoint, type MatchState, type MatchSnapshot } from "./lib/tennisScoring";
 import type { AdminUserProfile, HighlightClip, HighlightTag, MatchRecord, NearbyPlayer, UserProfile } from "./types/domain";
 import { playRacketHit, playCrowdCheer, playAceChime, playBallBounce } from "./lib/audioSynth";
 import "./styles.css";
 
-type Screen = "home" | "live" | "complete" | "highlights" | "social" | "profile" | "account" | "admin";
+type Screen = "home" | "live" | "complete" | "highlights" | "coach" | "social" | "profile" | "account" | "admin";
 type AuthPhase = "loading" | "signed-out" | "signed-in";
 type MatchMode = "setup" | "playing";
 type GpsPoint = {
@@ -221,6 +224,7 @@ const famousTennisPlayers = famousTennisPlayerProfiles.map((player) => player.na
 const navItems: Array<{ screen: Screen; label: string; icon: typeof Home }> = [
   { screen: "home", label: "Play", icon: Home },
   { screen: "highlights", label: "Matches", icon: Calendar },
+  { screen: "coach", label: "Coach", icon: Sparkles },
   { screen: "social", label: "Social", icon: Users },
   { screen: "profile", label: "Profile", icon: CircleUserRound }
 ];
@@ -263,7 +267,15 @@ export default function App() {
   const [liveBroadcastId, setLiveBroadcastId] = usePersistentState<string>("acetrack:live-broadcast-id", "");
   const [showAiCamera, setShowAiCamera] = useState(false);
   const [clipsVersion, setClipsVersion] = useState(0);
+  const [cameraClipCount, setCameraClipCount] = useState(0);
+  const [highlightsInitialTab, setHighlightsInitialTab] = useState<"cards" | "clips">("cards");
   const [broadcastBusy, setBroadcastBusy] = useState(false);
+
+  useEffect(() => {
+    listClips()
+      .then((list) => setCameraClipCount(list.length))
+      .catch(() => setCameraClipCount(0));
+  }, [clipsVersion]);
   const remoteParams = useMemo(() => getRemoteRouteParams(), []);
   const watchId = useMemo(() => getWatchParam(), []);
   const hydratedUserRef = useRef<string | undefined>(undefined);
@@ -889,6 +901,36 @@ export default function App() {
     setScreen("live");
   }
 
+  function openLiveWithAiCamera() {
+    if (matchMode !== "playing") {
+      beginMatch(matchOptions);
+    } else {
+      setScreen("live");
+    }
+    setShowAiCamera(true);
+  }
+
+  function handleCompanionAction(action: CompanionActionType) {
+    switch (action) {
+      case "start-match":
+        startNewMatch();
+        break;
+      case "open-ai-camera":
+        openLiveWithAiCamera();
+        break;
+      case "open-clips":
+        setHighlightsInitialTab("clips");
+        setScreen("highlights");
+        break;
+      case "open-social":
+        setScreen("social");
+        break;
+      case "open-profile":
+        setScreen("profile");
+        break;
+    }
+  }
+
   async function goLiveBroadcast() {
     if (broadcastBusy) return;
     setBroadcastBusy(true);
@@ -1486,6 +1528,7 @@ export default function App() {
             onAcceptChallenge={acceptIncomingAction}
             onDismissChallenge={dismissIncomingAction}
             onNavigate={setScreen}
+            onOpenAiCamera={openLiveWithAiCamera}
             onStartMatch={startNewMatch}
           />
         )}
@@ -1579,6 +1622,7 @@ export default function App() {
             activeFilter={activeFilter}
             clipsVersion={clipsVersion}
             currentMatch={match}
+            initialTab={highlightsInitialTab}
             matchRecords={matchRecords}
             matchRecordsStatus={matchRecordsStatus}
             profile={displayProfile}
@@ -1587,6 +1631,20 @@ export default function App() {
             onFilter={setActiveFilter}
             clips={clippedHighlights}
             soundEnabled={matchOptions.soundEnabled}
+          />
+        )}
+        {screen === "coach" && (
+          <AiCompanionChat
+            context={{
+              profile: displayProfile,
+              matchRecords,
+              liveMatch: match,
+              liveStats: getLiveStats(match, matchStats),
+              isMatchLive: matchMode === "playing",
+              cameraClipCount,
+              ownerUserId: appUser?.id
+            }}
+            onRunAction={handleCompanionAction}
           />
         )}
         {screen === "social" && (
@@ -1665,6 +1723,7 @@ function HomeScreen({
   onAcceptChallenge,
   onDismissChallenge,
   onNavigate,
+  onOpenAiCamera,
   onStartMatch
 }: {
   currentUserId?: string;
@@ -1676,6 +1735,7 @@ function HomeScreen({
   onAcceptChallenge: (action: SocialAction) => void | Promise<void>;
   onDismissChallenge: (action: SocialAction) => void | Promise<void>;
   onNavigate: (screen: Screen) => void;
+  onOpenAiCamera: () => void;
   onStartMatch: () => void;
 }) {
   const latestMatch = matchRecords[0];
@@ -1701,8 +1761,9 @@ function HomeScreen({
       <h2 className="section-title">Get started</h2>
       <div className="start-grid">
         <InfoCard icon={Play} title="Start Match" value="Begin scoring" onClick={onStartMatch} />
-        <InfoCard icon={Users} title="Quick Challenge" value="Find players" onClick={() => onNavigate("social")} />
-        <InfoCard icon={Share2} title="Match Cards" value="Share score" onClick={() => onNavigate("highlights")} />
+        <InfoCard icon={Video} title="AI Camera" value="Track & call lines" onClick={onOpenAiCamera} />
+        <InfoCard icon={Sparkles} title="AI Coach" value="Chat & gameplans" onClick={() => onNavigate("coach")} />
+        <InfoCard icon={Share2} title="Match Cards" value="Cards & clips" onClick={() => onNavigate("highlights")} />
       </div>
 
       {incomingChallenges.length > 0 && (
@@ -2474,6 +2535,7 @@ function HighlightsScreen({
   activeFilter,
   clipsVersion,
   currentMatch,
+  initialTab = "cards",
   matchRecords,
   matchRecordsStatus,
   profile,
@@ -2486,6 +2548,7 @@ function HighlightsScreen({
   activeFilter: string;
   clipsVersion: number;
   currentMatch: MatchState;
+  initialTab?: "cards" | "clips";
   matchRecords: MatchRecord[];
   matchRecordsStatus: string;
   profile: UserProfile;
@@ -2495,7 +2558,10 @@ function HighlightsScreen({
   clips: HighlightClip[];
   soundEnabled: boolean;
 }) {
-  const [displayMode, setDisplayMode] = useState<"cards" | "clips">("cards");
+  const [displayMode, setDisplayMode] = useState<"cards" | "clips">(initialTab);
+  useEffect(() => {
+    setDisplayMode(initialTab);
+  }, [initialTab]);
   const [expandedRecordId, setExpandedRecordId] = useState<string | null>(null);
   const [selectedClip, setSelectedClip] = useState<HighlightClip | null>(null);
   const [shareCard, setShareCard] = useState("");
