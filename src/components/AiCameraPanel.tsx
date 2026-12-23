@@ -193,6 +193,7 @@ export function AiCameraPanel({
   onUndoPoint,
   onClipSaved,
   onTelemetryChange,
+  onBroadcastStreamChange,
   onClose
 }: {
   playerNames: [string, string];
@@ -205,6 +206,7 @@ export function AiCameraPanel({
   onUndoPoint?: () => void;
   onClipSaved: (meta: ClipMeta) => void;
   onTelemetryChange?: (telemetry: LiveAiTelemetry) => void;
+  onBroadcastStreamChange?: (stream: MediaStream | null, externalUrl?: string) => void;
   onClose: () => void;
 }) {
   const initial = readSettings(voiceEnabled);
@@ -239,6 +241,9 @@ export function AiCameraPanel({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const mjpegImgRef = useRef<HTMLImageElement | null>(null);
   const mjpegBufferCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const broadcastCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const broadcastStreamRef = useRef<MediaStream | null>(null);
+  const onBroadcastStreamChangeRef = useRef(onBroadcastStreamChange);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const hlsRef = useRef<{ destroy: () => void } | null>(null);
@@ -330,11 +335,18 @@ export function AiCameraPanel({
   }, [autoScore, doubles, mode, lastCallBadge, liveShotCount, liveSpeedKmh, recentBounces]);
 
   useEffect(() => {
+    onBroadcastStreamChangeRef.current = onBroadcastStreamChange;
+  }, [onBroadcastStreamChange]);
+
+  useEffect(() => {
     return () => {
       onTelemetryChange?.({
         active: false,
         autoScore: autoScoreRef.current
       });
+      broadcastStreamRef.current?.getTracks().forEach((t) => t.stop());
+      broadcastStreamRef.current = null;
+      onBroadcastStreamChangeRef.current?.(null, undefined);
     };
   }, []);
 
@@ -451,6 +463,11 @@ export function AiCameraPanel({
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     }
+    if (broadcastStreamRef.current) {
+      broadcastStreamRef.current.getTracks().forEach((track) => track.stop());
+      broadcastStreamRef.current = null;
+    }
+    onBroadcastStreamChangeRef.current?.(null, undefined);
     if (fileUrlRef.current) {
       URL.revokeObjectURL(fileUrlRef.current);
       fileUrlRef.current = undefined;
@@ -688,6 +705,44 @@ export function AiCameraPanel({
     ctx.restore();
   }
 
+  function pushCompositedBroadcastFrame(frameSource: VisionFrameSource, externalUrl?: string) {
+    const overlay = canvasRef.current;
+    if (!overlay) return;
+    if (!broadcastCanvasRef.current) {
+      broadcastCanvasRef.current = document.createElement("canvas");
+    }
+    const bc = broadcastCanvasRef.current;
+    const srcW = frameSource instanceof HTMLVideoElement ? frameSource.videoWidth : frameSource.width;
+    const srcH = frameSource instanceof HTMLVideoElement ? frameSource.videoHeight : frameSource.height;
+    if (!srcW || !srcH) return;
+
+    const targetW = Math.min(854, srcW);
+    const targetH = Math.max(1, Math.round((srcH / srcW) * targetW));
+    if (bc.width !== targetW || bc.height !== targetH) {
+      bc.width = targetW;
+      bc.height = targetH;
+    }
+    const bctx = bc.getContext("2d");
+    if (!bctx) return;
+
+    try {
+      bctx.drawImage(frameSource, 0, 0, targetW, targetH);
+      bctx.drawImage(overlay, 0, 0, targetW, targetH);
+      if (!broadcastStreamRef.current && typeof bc.captureStream === "function") {
+        const captured = bc.captureStream(15);
+        broadcastStreamRef.current = captured;
+        onBroadcastStreamChangeRef.current?.(captured, externalUrl);
+      }
+    } catch {
+      // Tainted cross-origin stream: fall back to raw stream or externalUrl
+      if (streamRef.current && !broadcastStreamRef.current) {
+        onBroadcastStreamChangeRef.current?.(streamRef.current, externalUrl);
+      } else if (externalUrl) {
+        onBroadcastStreamChangeRef.current?.(null, externalUrl);
+      }
+    }
+  }
+
   function resolveActiveFrameSource(): VisionFrameSource | undefined {
     if (isMjpegRef.current) {
       const img = mjpegImgRef.current;
@@ -896,6 +951,7 @@ export function AiCameraPanel({
       }
 
       drawOverlay(persons, detectedBalls);
+      pushCompositedBroadcastFrame(frameSource, modeRef.current === "stream" ? activeStreamUrl || undefined : undefined);
     };
 
     rafRef.current = window.requestAnimationFrame(tick);
@@ -955,6 +1011,7 @@ export function AiCameraPanel({
           return;
         }
         streamRef.current = stream;
+        onBroadcastStreamChangeRef.current?.(stream, undefined);
         if (videoRef.current) {
           videoRef.current.removeAttribute("crossorigin");
           videoRef.current.src = "";

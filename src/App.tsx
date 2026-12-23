@@ -114,6 +114,7 @@ import { AiCompanionChat } from "./components/AiCompanionChat";
 import { CameraClipsSection } from "./components/CameraClipsSection";
 import { LiveSpectatorScreen } from "./components/LiveSpectatorScreen";
 import { LiveStatsCard } from "./components/LiveStatsCard";
+import { startLiveVideoBroadcaster } from "./lib/liveVideoStream";
 import { listClips } from "./lib/clipStore";
 import type { CompanionActionType } from "./lib/aiCompanion";
 import { createMatch, getCompletedSets, getFinalScore, getPointDisplay, scorePoint, undoPoint, type MatchState, type MatchSnapshot } from "./lib/tennisScoring";
@@ -274,6 +275,9 @@ export default function App() {
   const [liveBroadcastSnapshot, setLiveBroadcastSnapshot] = useState<LiveBroadcast | undefined>();
   const [livePlayByPlay, setLivePlayByPlay] = usePersistentState<LivePlayByPlayItem[]>("acetrack:live-play-by-play", []);
   const [liveAiTelemetry, setLiveAiTelemetry] = useState<LiveAiTelemetry | undefined>();
+  const [liveStreamUrl, setLiveStreamUrl] = useState<string | undefined>();
+  const liveVideoStreamRef = useRef<MediaStream | null>(null);
+  const videoBroadcasterRef = useRef<ReturnType<typeof startLiveVideoBroadcaster> | undefined>();
   const [showAiCamera, setShowAiCamera] = useState(false);
   const [clipsVersion, setClipsVersion] = useState(0);
   const [cameraClipCount, setCameraClipCount] = useState(0);
@@ -992,8 +996,13 @@ export default function App() {
         lastPoint: lastItem?.text,
         stats: getLiveStats(match, matchStats),
         playByPlay: livePlayByPlay.slice(0, 10),
-        aiTelemetry: liveAiTelemetry
+        aiTelemetry: liveAiTelemetry,
+        streamUrl: liveStreamUrl,
+        videoActive: Boolean(liveVideoStreamRef.current || liveStreamUrl)
       });
+      if (!showAiCamera) {
+        setShowAiCamera(true);
+      }
       setLiveBroadcastId(id);
       setLiveBroadcastSnapshot(broadcast);
       const url = getLiveBroadcastUrl(id, broadcast);
@@ -1070,6 +1079,22 @@ export default function App() {
   }
 
   useEffect(() => {
+    if (!liveBroadcastId) {
+      videoBroadcasterRef.current?.stop();
+      videoBroadcasterRef.current = undefined;
+      return;
+    }
+    const broadcaster = startLiveVideoBroadcaster(liveBroadcastId, () => liveVideoStreamRef.current);
+    videoBroadcasterRef.current = broadcaster;
+    return () => {
+      broadcaster.stop();
+      if (videoBroadcasterRef.current === broadcaster) {
+        videoBroadcasterRef.current = undefined;
+      }
+    };
+  }, [liveBroadcastId]);
+
+  useEffect(() => {
     if (!liveBroadcastId) return;
     if (screen !== "live" && screen !== "complete") return;
 
@@ -1093,6 +1118,8 @@ export default function App() {
         stats: getLiveStats(match, matchStats),
         playByPlay: livePlayByPlay.slice(0, 10),
         aiTelemetry: liveAiTelemetry,
+        streamUrl: liveStreamUrl,
+        videoActive: Boolean(liveVideoStreamRef.current || liveStreamUrl),
         updatedAt: new Date().toISOString()
       })
         .then((saved) => {
@@ -1104,7 +1131,7 @@ export default function App() {
     }, 250);
 
     return () => window.clearTimeout(timer);
-  }, [match, matchStats, liveBroadcastId, elapsedMatchTime, screen, appUser, livePlayByPlay, liveAiTelemetry]);
+  }, [match, matchStats, liveBroadcastId, elapsedMatchTime, screen, appUser, livePlayByPlay, liveAiTelemetry, liveStreamUrl]);
 
   function startChallenge(playerName: string, playerId = "") {
     const nextOptions = normalizeMatchOptions({
@@ -1632,6 +1659,11 @@ export default function App() {
             }}
             onAiConfirmPoint={(player) => addPoint(player, { source: "ai" })}
             onAiTelemetryChange={setLiveAiTelemetry}
+            onBroadcastStreamChange={(stream, extUrl) => {
+              liveVideoStreamRef.current = stream;
+              setLiveStreamUrl(extUrl);
+              videoBroadcasterRef.current?.updateStream(stream);
+            }}
             onCopyLiveLink={copyLiveBroadcastLink}
             onGoLive={goLiveBroadcast}
             onPoint={addPoint}
@@ -1860,7 +1892,11 @@ function HomeScreen({
           <EmptyState
             actionLabel="Start Match"
             icon={Calendar}
-            message={matchRecordsStatus}
+            message={
+              matchRecordsStatus === "No saved matches yet"
+                ? "Finish and save a match to see your scores, stats, and cards here."
+                : matchRecordsStatus
+            }
             title="No saved matches yet"
             onAction={onStartMatch}
           />
@@ -2211,6 +2247,7 @@ function LiveMatchScreen({
   onAiClipSaved,
   onAiConfirmPoint,
   onAiTelemetryChange,
+  onBroadcastStreamChange,
   onAceTag,
   onCopyLiveLink,
   onGoLive,
@@ -2257,6 +2294,7 @@ function LiveMatchScreen({
   onAiClipSaved: () => void;
   onAiConfirmPoint: (player: 0 | 1) => void;
   onAiTelemetryChange?: (telemetry: LiveAiTelemetry) => void;
+  onBroadcastStreamChange?: (stream: MediaStream | null, externalUrl?: string) => void;
   onAceTag: (player: 0 | 1) => void;
   onCopyLiveLink: () => void;
   onGoLive: () => void;
@@ -2360,6 +2398,7 @@ function LiveMatchScreen({
           pointDisplay={pointDisplay}
           scoreLabel={getLiveScoreSummary(match)}
           voiceEnabled={options.voiceEnabled}
+          onBroadcastStreamChange={onBroadcastStreamChange}
           onClipSaved={onAiClipSaved}
           onClose={onToggleAiCamera}
           onConfirmPoint={onAiConfirmPoint}

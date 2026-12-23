@@ -16600,3 +16600,214 @@ input {
   overflow-x: hidden !important;
   -webkit-overflow-scrolling: touch;
 }
+
+/* ==========================================================================
+   Senior Designer Visual Polish & Spectator Live Video Player
+   ========================================================================== */
+
+/* 1. Spectator Live Video Player (Broadcast 16:9 Stage + TV Scorebug) */
+.spectator-video-card {
+  background: #0d1409;
+  border-radius: 24px;
+  padding: 6px;
+  box-shadow: 0 20px 50px rgba(22, 34, 10, 0.22), inset 0 0 0 1px rgba(205, 234, 95, 0.2);
+}
+
+.spectator-video-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 19px;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 45%, #1c3114 0%, #0d1409 100%);
+}
+
+.spectator-video-el {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.spectator-tv-bug {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 3;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 64px);
+  padding: 6px 11px;
+  border-radius: 12px;
+  background: rgba(13, 20, 9, 0.82);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(205, 234, 95, 0.4);
+  color: #ffffff;
+  font-size: 0.76rem;
+}
+
+.spectator-tv-live {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 0.65rem;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+}
+
+.spectator-tv-call {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 900;
+}
+
+.spectator-tv-call.is-in {
+  background: #cdea5f;
+  color: #142009;
+}
+
+.spectator-tv-call.is-out {
+  background: #ff2d78;
+  color: #ffffff;
+}
+
+.spectator-fullscreen-btn {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 3;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: rgba(13, 20, 9, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+}
+
+.spectator-video-placeholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding: 20px;
+  text-align: center;
+  color: #e9f5d0;
+}
+
+.spectator-video-placeholder strong {
+  color: #ffffff;
+  font-size: 0.96rem;
+}
+
+.spectator-video-placeholder span {
+  color: rgba(233, 245, 208, 0.75);
+  font-size: 0.8rem;
+  max-width: 34ch;
+}
+
+/* 2. Highlights & Cards: 2-column tabs & clean Match Card Hero */
+.highlights-tabs {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+}
+
+.match-card-hero {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  gap: 14px !important;
+  padding: 20px !important;
+}
+
+.match-card-hero-preview {
+  width: 100% !important;
+  min-height: 78px !important;
+  rotate: 0deg !important;
+  padding: 12px 18px !important;
+  gap: 16px !important;
+  border-radius: 18px !important;
+  background: rgba(255, 255, 255, 0.92) !important;
+}
+
+.match-card-hero-button {
+  width: 100% !important;
+  min-height: 48px !important;
+  justify-content: center !important;
+  border-radius: 999px !important;
+  background: #cdea5f !important;
+  color: #16220a !important;
+  font-weight: 850 !important;
+}
+
+/* 3. Eliminate double-card nesting inside Recent Match & Coach Insights */
+.recent-match-card .empty-state,
+.coach-card .empty-state {
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 10px 4px 2px !important;
+  gap: 10px !important;
+}
+
+.recent-match-card .empty-state button,
+.coach-card .empty-state button {
+  min-height: 44px !important;
+  border-radius: 999px !important;
+  background: #f2f6e6 !important;
+  border: 1px solid rgba(30, 43, 17, 0.1) !important;
+  color: #1e2b11 !important;
+  font-weight: 800 !important;
+}
+
+/* 4. Tighten Home vertical rhythm & unify mobile frame background */
+@media (max-width: 1023px) {
+  .app-shell:not(.is-live-shell) {
+    background: var(--paper) !important;
+  }
+
+  .app-shell:not(.is-live-shell) > .phone-frame:not(.is-live):not(.auth-frame) {
+    width: 100% !important;
+    max-width: 100% !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .home-screen .hero-copy {
+    margin-top: 10px !important;
+  }
+
+  .home-screen .section-title {
+    margin: 20px 0 10px !important;
+  }
+
+  .home-screen .recent-match-card,
+  .home-screen .progress-card,
+  .home-screen .coach-card {
+    margin-top: 14px !important;
+  }
+}
+
+/* 5. Clean Portrait initials alignment */
+.portrait {
+  display: inline-grid !important;
+  place-items: center !important;
+  flex-shrink: 0 !important;
+  overflow: hidden !important;
+}
+
+.spectator-tv-bug.is-bottom {
+  top: auto;
+  bottom: 12px;
+  left: 12px;
+  padding: 4px 8px;
+}
+
+.spectator-scores > span:not(.spectator-sep) {
+  color: #122132 !important;
+}

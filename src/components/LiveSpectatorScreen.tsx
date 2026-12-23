@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
   Check,
   Clock3,
   Copy,
+  Maximize2,
   Radio,
   Sparkles,
   Trophy,
@@ -17,6 +18,7 @@ import {
   type LiveBroadcast
 } from "../backend/liveBroadcastRepository";
 import { getAllCourtLines, getCourtXBounds, ITF_COURT } from "../lib/courtHomography";
+import { startLiveVideoReceiver } from "../lib/liveVideoStream";
 
 function formatAgo(iso: string, nowMs: number): string {
   const diffSec = Math.max(0, Math.floor((nowMs - new Date(iso).getTime()) / 1000));
@@ -31,12 +33,26 @@ function formatServePct(won: number, played: number): string {
   return `${Math.round((won / played) * 100)}%`;
 }
 
+function looksLikeMjpeg(url: string): boolean {
+  return /(\.mjpg|\.mjpeg|\/mjpeg|\/mjpg|action=stream|:8080\/video|\/video\.cgi)/i.test(url);
+}
+
+function looksLikeHls(url: string): boolean {
+  return /\.m3u8(\?|$)/i.test(url);
+}
+
 export function LiveSpectatorScreen({ broadcastId }: { broadcastId: string }) {
   const [broadcast, setBroadcast] = useState<LiveBroadcast | undefined>();
   const [phase, setPhase] = useState<"loading" | "ready" | "not-found" | "error">("loading");
   const [errorMessage, setErrorMessage] = useState("");
   const [copied, setCopied] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [videoStatus, setVideoStatus] = useState<"connecting" | "live" | "waiting">("connecting");
+  const [rtcStream, setRtcStream] = useState<MediaStream | null>(null);
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const hlsRef = useRef<{ destroy: () => void } | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 2000);
@@ -79,6 +95,88 @@ export function LiveSpectatorScreen({ broadcastId }: { broadcastId: string }) {
     };
   }, [broadcastId]);
 
+  // Connect WebRTC live video receiver
+  useEffect(() => {
+    const stop = startLiveVideoReceiver(broadcastId, {
+      onStream: (stream) => {
+        setRtcStream(stream);
+      },
+      onStatus: (status) => {
+        setVideoStatus(status);
+      }
+    });
+    return () => {
+      stop();
+      setRtcStream(null);
+    };
+  }, [broadcastId]);
+
+  // Bind either WebRTC MediaStream or fallback external streamUrl to <video>
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    if (hlsRef.current) {
+      try {
+        hlsRef.current.destroy();
+      } catch {
+        // Ignore cleanup errors
+      }
+      hlsRef.current = null;
+    }
+
+    if (rtcStream) {
+      video.src = "";
+      video.srcObject = rtcStream;
+      video.play().catch(() => undefined);
+      return;
+    }
+
+    const extUrl = broadcast?.streamUrl?.trim();
+    if (!extUrl || looksLikeMjpeg(extUrl)) {
+      video.srcObject = null;
+      return;
+    }
+
+    video.srcObject = null;
+    if (looksLikeHls(extUrl)) {
+      import("hls.js")
+        .then((mod) => {
+          const Hls = mod.default;
+          if (Hls && Hls.isSupported()) {
+            const hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+            hlsRef.current = hls;
+            hls.loadSource(extUrl);
+            hls.attachMedia(video);
+            hls.on(Hls.Events.MANIFEST_PARSED, () => {
+              video.play().catch(() => undefined);
+            });
+          } else {
+            video.src = extUrl;
+            video.play().catch(() => undefined);
+          }
+        })
+        .catch(() => {
+          video.src = extUrl;
+          video.play().catch(() => undefined);
+        });
+    } else {
+      video.src = extUrl;
+      video.play().catch(() => undefined);
+    }
+
+    return () => {
+      if (hlsRef.current) {
+        try {
+          hlsRef.current.destroy();
+        } catch {
+          // Ignore cleanup errors
+        }
+        hlsRef.current = null;
+      }
+    };
+  }, [rtcStream, broadcast?.streamUrl]);
+
   async function copyFeedUrl() {
     const shareUrl = getLiveBroadcastUrl(broadcastId, broadcast);
     try {
@@ -90,13 +188,23 @@ export function LiveSpectatorScreen({ broadcastId }: { broadcastId: string }) {
     }
   }
 
+  function toggleFullscreen() {
+    const el = stageRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined);
+    } else {
+      void el.requestFullscreen?.().catch(() => undefined);
+    }
+  }
+
   if (phase === "loading") {
     return (
       <main className="app-shell spectator-shell">
         <div className="spectator-card spectator-state">
           <Radio size={28} />
           <h1>Connecting to live match…</h1>
-          <p>Syncing live court telemetry and scoreboard.</p>
+          <p>Syncing live video stream and scoreboard.</p>
         </div>
       </main>
     );
@@ -148,6 +256,9 @@ export function LiveSpectatorScreen({ broadcastId }: { broadcastId: string }) {
   const showAiCard = Boolean(
     aiTelemetry?.active || (aiTelemetry?.bounces && aiTelemetry.bounces.length > 0) || aiTelemetry?.lastCall
   );
+  const extStreamUrl = broadcast.streamUrl?.trim();
+  const hasExternalMjpeg = Boolean(!rtcStream && extStreamUrl && looksLikeMjpeg(extStreamUrl));
+  const hasLiveVideo = Boolean(rtcStream || extStreamUrl);
 
   return (
     <main className="app-shell spectator-shell">
@@ -177,6 +288,66 @@ export function LiveSpectatorScreen({ broadcastId }: { broadcastId: string }) {
             </button>
           </div>
         </header>
+
+        {/* Live Video Stream Player */}
+        <article className="spectator-video-card">
+          <div ref={stageRef} className="spectator-video-stage">
+            {hasExternalMjpeg && extStreamUrl ? (
+              <img src={extStreamUrl} alt="Live court video feed" className="spectator-video-el" />
+            ) : (
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted
+                controls={Boolean(extStreamUrl && !rtcStream)}
+                className="spectator-video-el"
+              />
+            )}
+
+            {/* TV Scorebug Overlay on the Video (bottom-left when composited WebRTC stream is active so it never overlaps top-left AI HUD) */}
+            <div className={rtcStream ? "spectator-tv-bug is-bottom" : "spectator-tv-bug"}>
+              <span className="spectator-tv-live">
+                {rtcStream || hasLiveVideo ? "LIVE VIDEO" : "LIVE SCORE"}
+              </span>
+              {!rtcStream && (
+                <strong>
+                  {broadcast.players[0]} {broadcast.pointDisplay[0]} – {broadcast.pointDisplay[1]} {broadcast.players[1]}
+                </strong>
+              )}
+              {!rtcStream && aiTelemetry?.lastCall && (
+                <span className={aiTelemetry.lastCall.startsWith("OUT") ? "spectator-tv-call is-out" : "spectator-tv-call is-in"}>
+                  {aiTelemetry.lastCall}
+                </span>
+              )}
+            </div>
+
+            {hasLiveVideo && (
+              <button
+                type="button"
+                className="spectator-fullscreen-btn"
+                onClick={toggleFullscreen}
+                aria-label="Fullscreen video"
+              >
+                <Maximize2 size={16} />
+              </button>
+            )}
+
+            {!hasLiveVideo && (
+              <div className="spectator-video-placeholder">
+                <Video size={26} />
+                <strong>
+                  {videoStatus === "connecting"
+                    ? "Connecting to host court camera…"
+                    : broadcast.videoActive
+                      ? "Syncing live video stream from host…"
+                      : "Host camera is not active yet"}
+                </strong>
+                <span>Live score, AI calls, and stats update automatically below.</span>
+              </div>
+            )}
+          </div>
+        </article>
 
         <article className="spectator-board">
           <div className="spectator-player-row">

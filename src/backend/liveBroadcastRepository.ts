@@ -45,6 +45,8 @@ export type LiveBroadcast = {
   stats: LiveStats;
   playByPlay?: LivePlayByPlayItem[];
   aiTelemetry?: LiveAiTelemetry;
+  streamUrl?: string;
+  videoActive?: boolean;
   updatedAt: string;
 };
 

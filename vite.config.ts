@@ -2,8 +2,11 @@ import { defineConfig } from "vitest/config";
 import { loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
+type RtcEntry = { viewerId: string; sdp: unknown; createdAt: number };
+
 function acetrackDevApiPlugin(): Plugin {
   const liveBroadcastStore = new Map<string, { data: Record<string, unknown>; savedAt: number }>();
+  const rtcStore = new Map<string, { offers: Map<string, RtcEntry>; answers: Map<string, RtcEntry> }>();
 
   return {
     name: "acetrack-dev-api",
@@ -20,6 +23,24 @@ function acetrackDevApiPlugin(): Plugin {
             res.end(JSON.stringify({ error: "Missing broadcast id" }));
             return;
           }
+
+          const rtcMode = url.searchParams.get("rtc")?.trim() || "";
+          if (rtcMode === "offers") {
+            const room = rtcStore.get(id);
+            const offers = room ? Array.from(room.offers.values()) : [];
+            res.statusCode = 200;
+            res.end(JSON.stringify({ offers }));
+            return;
+          }
+          if (rtcMode === "answer") {
+            const viewerId = url.searchParams.get("viewerId")?.trim() || "";
+            const room = rtcStore.get(id);
+            const answer = room && viewerId ? room.answers.get(viewerId) ?? null : null;
+            res.statusCode = 200;
+            res.end(JSON.stringify({ answer }));
+            return;
+          }
+
           const entry = liveBroadcastStore.get(id);
           res.statusCode = 200;
           res.end(JSON.stringify({ broadcast: entry ? entry.data : null }));
@@ -30,11 +51,37 @@ function acetrackDevApiPlugin(): Plugin {
           let body = "";
           req.on("data", (chunk) => {
             body += chunk;
-            if (body.length > 128_000) req.destroy();
+            if (body.length > 256_000) req.destroy();
           });
           req.on("end", () => {
             try {
               const payload = JSON.parse(body || "{}") as Record<string, unknown>;
+              const action = typeof payload.action === "string" ? payload.action : "";
+
+              if (action === "rtc-offer" || action === "rtc-answer") {
+                const id = typeof payload.id === "string" ? payload.id.trim() : "";
+                const viewerId = typeof payload.viewerId === "string" ? payload.viewerId.trim() : "";
+                if (!id || !viewerId || !payload.sdp) {
+                  res.statusCode = 400;
+                  res.end(JSON.stringify({ error: "Missing WebRTC signaling fields" }));
+                  return;
+                }
+                if (!rtcStore.has(id)) {
+                  rtcStore.set(id, { offers: new Map(), answers: new Map() });
+                }
+                const room = rtcStore.get(id)!;
+                if (action === "rtc-offer") {
+                  room.offers.set(viewerId, { viewerId, sdp: payload.sdp, createdAt: Date.now() });
+                  room.answers.delete(viewerId);
+                } else {
+                  room.answers.set(viewerId, { viewerId, sdp: payload.sdp, createdAt: Date.now() });
+                  room.offers.delete(viewerId);
+                }
+                res.statusCode = 200;
+                res.end(JSON.stringify({ ok: true }));
+                return;
+              }
+
               const id = typeof payload.id === "string" ? payload.id.trim() : "";
               if (!id) {
                 res.statusCode = 400;
@@ -44,7 +91,10 @@ function acetrackDevApiPlugin(): Plugin {
               liveBroadcastStore.set(id, { data: payload, savedAt: Date.now() });
               if (liveBroadcastStore.size > 250) {
                 const oldest = liveBroadcastStore.keys().next().value;
-                if (oldest) liveBroadcastStore.delete(oldest);
+                if (oldest) {
+                  liveBroadcastStore.delete(oldest);
+                  rtcStore.delete(oldest);
+                }
               }
               res.statusCode = 200;
               res.end(JSON.stringify({ ok: true, id }));
