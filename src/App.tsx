@@ -9,12 +9,15 @@ import {
   ChevronRight,
   CircleUserRound,
   Clock3,
+  Copy,
   Download,
   Dumbbell,
+  ExternalLink,
   Flame,
   Gauge,
   Heart,
   Home,
+  Link2,
   Lock,
   LogIn,
   LogOut,
@@ -101,7 +104,10 @@ import { getLiveStats } from "./lib/liveStats";
 import {
   getLiveBroadcastUrl,
   publishLiveBroadcast,
-  startLiveBroadcast
+  startLiveBroadcast,
+  type LiveAiTelemetry,
+  type LiveBroadcast,
+  type LivePlayByPlayItem
 } from "./backend/liveBroadcastRepository";
 import { AiCameraPanel } from "./components/AiCameraPanel";
 import { AiCompanionChat } from "./components/AiCompanionChat";
@@ -265,6 +271,9 @@ export default function App() {
   const [clippedHighlights, setClippedHighlights] = usePersistentState<HighlightClip[]>("acetrack:clipped-highlights", []);
   const [currentMatchId, setCurrentMatchId] = usePersistentState<string>("acetrack:current-match-id", crypto.randomUUID());
   const [liveBroadcastId, setLiveBroadcastId] = usePersistentState<string>("acetrack:live-broadcast-id", "");
+  const [liveBroadcastSnapshot, setLiveBroadcastSnapshot] = useState<LiveBroadcast | undefined>();
+  const [livePlayByPlay, setLivePlayByPlay] = usePersistentState<LivePlayByPlayItem[]>("acetrack:live-play-by-play", []);
+  const [liveAiTelemetry, setLiveAiTelemetry] = useState<LiveAiTelemetry | undefined>();
   const [showAiCamera, setShowAiCamera] = useState(false);
   const [clipsVersion, setClipsVersion] = useState(0);
   const [cameraClipCount, setCameraClipCount] = useState(0);
@@ -611,6 +620,35 @@ export default function App() {
     if (pointTag.errorPlayer !== undefined) {
       setMatchStats((current) => ({ ...current, unforcedErrors: incrementPair(current.unforcedErrors, pointTag.errorPlayer!) }));
     }
+    const nextPts = getPointDisplay(next);
+    const scoreBadge =
+      nextPts[0] === "0" && nextPts[1] === "0"
+        ? `Games ${next.currentSet.games[0]}–${next.currentSet.games[1]}`
+        : `${nextPts[0]}–${nextPts[1]}`;
+    const scorerName = activeMatch.players[player];
+    const playText =
+      pointTag.acePlayer !== undefined
+        ? `Ace by ${scorerName}`
+        : pointTag.winnerPlayer !== undefined
+          ? `${pointTag.shot || "Winner"} by ${scorerName}`
+          : pointTag.errorPlayer !== undefined
+            ? `Unforced error by ${activeMatch.players[pointTag.errorPlayer]} → Point ${scorerName}`
+            : pointTag.source === "ai"
+              ? `Point ${scorerName} (AI Live Score)`
+              : pointTag.shot
+                ? `${pointTag.shot} · Point ${scorerName}`
+                : `Point ${scorerName}`;
+    setLivePlayByPlay((current) => [
+      {
+        id: crypto.randomUUID(),
+        time: elapsedMatchTime,
+        text: playText,
+        score: scoreBadge,
+        source: pointTag.source,
+        isOut: Boolean(liveAiTelemetry?.lastCall?.startsWith("OUT"))
+      },
+      ...current
+    ].slice(0, 20));
     clearPendingScoringTags();
     playUiSound(player === 0 ? "point" : "opponent", matchOptionsRef.current.soundEnabled);
     announceScore(next, activeMatch.players, pointTag, player, matchOptionsRef.current.voiceEnabled);
@@ -792,6 +830,7 @@ export default function App() {
     if (lastTag?.errorPlayer !== undefined) {
       setMatchStats((current) => ({ ...current, unforcedErrors: decrementPair(current.unforcedErrors, lastTag.errorPlayer!) }));
     }
+    setLivePlayByPlay((current) => current.slice(1));
     clearVoicePrompt();
     playUiSound("undo", matchOptionsRef.current.soundEnabled);
     announceScore(previousMatch, previousMatch.players, {}, 0, matchOptionsRef.current.voiceEnabled, true);
@@ -893,6 +932,8 @@ export default function App() {
     setSaveStatus("");
     resetRemoteScoring();
     setLiveBroadcastId("");
+    setLiveBroadcastSnapshot(undefined);
+    setLivePlayByPlay([]);
     setShowAiCamera(false);
     setCurrentMatchId(crypto.randomUUID());
     pointTagsRef.current = [];
@@ -935,13 +976,11 @@ export default function App() {
     if (broadcastBusy) return;
     setBroadcastBusy(true);
     try {
-      const activeUser = appUser ?? await getCurrentAppUser();
-      setAppUser(activeUser);
-      if (activeUser.mode !== "firebase") {
-        showMessage("Live link needs a Firebase sign-in.");
-        return;
-      }
-      const id = await startLiveBroadcast(activeUser.id, match.players, {
+      const activeUser = appUser ?? await getCurrentAppUser().catch(() => undefined);
+      if (activeUser) setAppUser(activeUser);
+      const ownerId = activeUser?.id || "guest";
+      const lastItem = livePlayByPlay[0];
+      const { id, broadcast } = await startLiveBroadcast(ownerId, match.players, {
         pointDisplay: getPointDisplay(match),
         sets: getCompletedSets(match),
         currentGames: match.currentSet.games,
@@ -950,10 +989,20 @@ export default function App() {
         winner: match.winner,
         status: match.winner !== undefined ? "finished" : "live",
         elapsedLabel: elapsedMatchTime,
-        stats: getLiveStats(match, matchStats)
+        lastPoint: lastItem?.text,
+        stats: getLiveStats(match, matchStats),
+        playByPlay: livePlayByPlay.slice(0, 10),
+        aiTelemetry: liveAiTelemetry
       });
       setLiveBroadcastId(id);
-      showMessage("Live link is active — share it with friends!");
+      setLiveBroadcastSnapshot(broadcast);
+      const url = getLiveBroadcastUrl(id, broadcast);
+      try {
+        await navigator.clipboard?.writeText(url);
+        showMessage("Live Feed URL active & copied to clipboard!");
+      } catch {
+        showMessage("Live Feed URL active — ready to share!");
+      }
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error ?? "");
       showMessage(`Live link failed: ${detail || "unable to start"}`);
@@ -966,36 +1015,38 @@ export default function App() {
     if (!liveBroadcastId) return;
     const id = liveBroadcastId;
     setLiveBroadcastId("");
+    setLiveBroadcastSnapshot(undefined);
     try {
-      if (appUser?.mode === "firebase") {
-        await publishLiveBroadcast({
-          id,
-          ownerUserId: appUser.id,
-          players: match.players,
-          pointDisplay: getPointDisplay(match),
-          sets: getCompletedSets(match),
-          currentGames: match.currentSet.games,
-          server: match.server,
-          tiebreak: match.tiebreak,
-          winner: match.winner,
-          status: "finished",
-          elapsedLabel: elapsedMatchTime,
-          stats: getLiveStats(match, matchStats),
-          updatedAt: new Date().toISOString()
-        });
-      }
-      showMessage("Live link stopped");
+      await publishLiveBroadcast({
+        id,
+        ownerUserId: appUser?.id || "guest",
+        players: match.players,
+        pointDisplay: getPointDisplay(match),
+        sets: getCompletedSets(match),
+        currentGames: match.currentSet.games,
+        server: match.server,
+        tiebreak: match.tiebreak,
+        winner: match.winner,
+        status: "finished",
+        elapsedLabel: elapsedMatchTime,
+        lastPoint: livePlayByPlay[0]?.text,
+        stats: getLiveStats(match, matchStats),
+        playByPlay: livePlayByPlay.slice(0, 10),
+        aiTelemetry: liveAiTelemetry,
+        updatedAt: new Date().toISOString()
+      });
+      showMessage("Live Feed URL stopped");
     } catch {
-      showMessage("Live link stopped locally");
+      showMessage("Live Feed URL stopped");
     }
   }
 
   async function copyLiveBroadcastLink() {
     if (!liveBroadcastId) return;
-    const url = getLiveBroadcastUrl(liveBroadcastId);
+    const url = getLiveBroadcastUrl(liveBroadcastId, liveBroadcastSnapshot);
     try {
       await navigator.clipboard.writeText(url);
-      showMessage("Live link copied!");
+      showMessage("Live Feed URL copied!");
     } catch {
       showMessage(url);
     }
@@ -1003,7 +1054,7 @@ export default function App() {
 
   async function shareLiveBroadcastLink() {
     if (!liveBroadcastId) return;
-    const url = getLiveBroadcastUrl(liveBroadcastId);
+    const url = getLiveBroadcastUrl(liveBroadcastId, liveBroadcastSnapshot);
     if (navigator.share) {
       try {
         await navigator.share({
@@ -1019,15 +1070,16 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (!liveBroadcastId || !appUser || appUser.mode !== "firebase") return;
+    if (!liveBroadcastId) return;
     if (screen !== "live" && screen !== "complete") return;
 
     const timer = window.setTimeout(() => {
       const lastTag = pointTagsRef.current.at(-1);
+      const lastItem = livePlayByPlay[0];
       const status = match.winner !== undefined || screen === "complete" ? "finished" : "live";
       publishLiveBroadcast({
         id: liveBroadcastId,
-        ownerUserId: appUser.id,
+        ownerUserId: appUser?.id || "guest",
         players: match.players,
         pointDisplay: getPointDisplay(match),
         sets: getCompletedSets(match),
@@ -1037,17 +1089,22 @@ export default function App() {
         winner: match.winner,
         status,
         elapsedLabel: elapsedMatchTime,
-        lastPoint: lastTag?.shot ? `Last point: ${lastTag.shot}` : undefined,
+        lastPoint: lastItem?.text ?? (lastTag?.shot ? `Last point: ${lastTag.shot}` : undefined),
         stats: getLiveStats(match, matchStats),
+        playByPlay: livePlayByPlay.slice(0, 10),
+        aiTelemetry: liveAiTelemetry,
         updatedAt: new Date().toISOString()
-      }).catch((error) => {
-        const detail = error instanceof Error ? error.message : String(error ?? "");
-        showMessage(`Live link failed: ${detail || "sync error"}`);
-      });
-    }, 400);
+      })
+        .then((saved) => {
+          setLiveBroadcastSnapshot(saved);
+        })
+        .catch(() => {
+          // Multi-transport fallback keeps local & snapshot state live
+        });
+    }, 250);
 
     return () => window.clearTimeout(timer);
-  }, [match, matchStats, liveBroadcastId, elapsedMatchTime, screen, appUser]);
+  }, [match, matchStats, liveBroadcastId, elapsedMatchTime, screen, appUser, livePlayByPlay, liveAiTelemetry]);
 
   function startChallenge(playerName: string, playerId = "") {
     const nextOptions = normalizeMatchOptions({
@@ -1062,6 +1119,9 @@ export default function App() {
     setMatchMode("setup");
     setSaveStatus("");
     resetRemoteScoring();
+    setLiveBroadcastId("");
+    setLiveBroadcastSnapshot(undefined);
+    setLivePlayByPlay([]);
     setCurrentMatchId(crypto.randomUUID());
     pointTagsRef.current = [];
     setPointTags([]);
@@ -1101,6 +1161,8 @@ export default function App() {
     setMatch(nextMatch);
     setMatchStartedAt(Date.now());
     setMatchStats(emptyMatchStats);
+    setLivePlayByPlay([]);
+    setLiveBroadcastSnapshot(undefined);
     pointTagsRef.current = [];
     setPointTags([]);
     clearPendingScoringTags();
@@ -1548,7 +1610,7 @@ export default function App() {
             currentMatchId={currentMatchId}
             isVoiceListening={isVoiceListening}
             liveBroadcastBusy={broadcastBusy}
-            liveBroadcastUrl={liveBroadcastId ? getLiveBroadcastUrl(liveBroadcastId) : ""}
+            liveBroadcastUrl={liveBroadcastId ? getLiveBroadcastUrl(liveBroadcastId, liveBroadcastSnapshot) : ""}
             match={match}
             matchStats={matchStats}
             matchWinner={match.winner}
@@ -1569,6 +1631,7 @@ export default function App() {
               showMessage("Clip saved to Replay Clips");
             }}
             onAiConfirmPoint={(player) => addPoint(player, { source: "ai" })}
+            onAiTelemetryChange={setLiveAiTelemetry}
             onCopyLiveLink={copyLiveBroadcastLink}
             onGoLive={goLiveBroadcast}
             onPoint={addPoint}
@@ -2147,6 +2210,7 @@ function LiveMatchScreen({
   onAction,
   onAiClipSaved,
   onAiConfirmPoint,
+  onAiTelemetryChange,
   onAceTag,
   onCopyLiveLink,
   onGoLive,
@@ -2192,6 +2256,7 @@ function LiveMatchScreen({
   onAction: (message: string) => void;
   onAiClipSaved: () => void;
   onAiConfirmPoint: (player: 0 | 1) => void;
+  onAiTelemetryChange?: (telemetry: LiveAiTelemetry) => void;
   onAceTag: (player: 0 | 1) => void;
   onCopyLiveLink: () => void;
   onGoLive: () => void;
@@ -2248,8 +2313,16 @@ function LiveMatchScreen({
           <button className={options.voiceEnabled ? "audio-toggle-active" : "audio-toggle-muted"} onClick={onVoiceRefereeToggle} title="Toggle Voice Umpire">
             {options.voiceEnabled ? <Mic size={14} /> : <MicOff size={14} />}
           </button>
-          <button className={aiCameraOpen ? "audio-toggle-active" : ""} onClick={onToggleAiCamera} title="AI Camera">
-            <Video size={14} /> AI Camera
+          <button className={aiCameraOpen ? "audio-toggle-active" : ""} onClick={onToggleAiCamera} title="AI Camera & Live Score">
+            <Video size={14} /> AI Score
+          </button>
+          <button
+            className={liveBroadcastUrl ? "audio-toggle-active is-live-feed-pill" : ""}
+            disabled={liveBroadcastBusy}
+            onClick={liveBroadcastUrl ? onCopyLiveLink : onGoLive}
+            title={liveBroadcastUrl ? "Copy Live Feed URL" : "Start Live Feed URL"}
+          >
+            <Radio size={14} /> {liveBroadcastUrl ? "Live URL" : "Go Live"}
           </button>
           <button onClick={onNewMatch}><Play size={14} /> New</button>
           <button onClick={onExit}><LogOut size={14} /> Exit</button>
@@ -2284,6 +2357,7 @@ function LiveMatchScreen({
         <AiCameraPanel
           matchId={currentMatchId}
           playerNames={playerNames}
+          pointDisplay={pointDisplay}
           scoreLabel={getLiveScoreSummary(match)}
           voiceEnabled={options.voiceEnabled}
           onClipSaved={onAiClipSaved}
@@ -2293,40 +2367,67 @@ function LiveMatchScreen({
             onUndo();
             onAiConfirmPoint(player);
           }}
+          onTelemetryChange={onAiTelemetryChange}
           onUndoPoint={onUndo}
         />
       )}
+      <article className={liveBroadcastUrl ? "live-link-card is-active" : "live-link-card"}>
+        <div className="live-link-copy">
+          <p className="eyebrow">
+            <Link2 size={14} /> Live Feed URL
+            {liveBroadcastUrl && <span className="live-link-active-pill">LIVE</span>}
+          </p>
+          <strong>
+            {liveBroadcastUrl
+              ? "Live scoreboard & AI line-call feed is streaming."
+              : "Generate a shareable Live Feed URL for spectators."}
+          </strong>
+        </div>
+        {liveBroadcastUrl && (
+          <div className="live-url-box">
+            <input
+              type="text"
+              readOnly
+              className="live-url-input"
+              aria-label="Shareable Live Feed URL"
+              value={liveBroadcastUrl}
+              onFocus={(e) => e.currentTarget.select()}
+            />
+          </div>
+        )}
+        <div className="live-link-actions">
+          {!liveBroadcastUrl ? (
+            <button className="hero-action compact" disabled={liveBroadcastBusy} onClick={onGoLive}>
+              <Radio size={15} /> {liveBroadcastBusy ? "Starting…" : "Go Live"}
+            </button>
+          ) : (
+            <>
+              <button className="hero-action compact" onClick={onCopyLiveLink}>
+                <Copy size={14} /> Copy URL
+              </button>
+              <a
+                className="ghost-button live-open-feed-btn"
+                href={liveBroadcastUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <ExternalLink size={14} /> Open Feed
+              </a>
+              <button className="ghost-button" onClick={onShareLiveLink}>
+                <Share2 size={14} /> Share
+              </button>
+              <button className="ghost-button danger-text" onClick={onStopLive}>
+                Stop
+              </button>
+            </>
+          )}
+        </div>
+      </article>
       <LiveStatsCard
         match={match}
         matchStats={matchStats}
         momentumChart={<MomentumChart history={match.history} finalState={match} />}
       />
-      <article className="live-link-card">
-        <div className="live-link-copy">
-          <p className="eyebrow">
-            <Radio size={14} /> Live link
-            {liveBroadcastUrl && <span className="live-link-active-pill">Live</span>}
-          </p>
-          <strong>
-            {liveBroadcastUrl ? "Spectators can follow every point live." : "Share a live scoreboard link."}
-          </strong>
-        </div>
-        <div className="live-link-actions">
-          {!liveBroadcastUrl ? (
-            <button className="hero-action compact" disabled={liveBroadcastBusy} onClick={onGoLive}>
-              <Radio size={15} /> {liveBroadcastBusy ? "Starting…" : "Go live"}
-            </button>
-          ) : (
-            <>
-              <button className="ghost-button" onClick={onCopyLiveLink}>Copy link</button>
-              <button className="hero-action compact" onClick={onShareLiveLink}>
-                <Share2 size={15} /> Share
-              </button>
-              <button className="ghost-button danger-text" onClick={onStopLive}>Stop</button>
-            </>
-          )}
-        </div>
-      </article>
       <article className="watch-remote-card">
         <div>
           <p className="eyebrow"><Radio size={14} /> Watch remote</p>

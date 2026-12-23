@@ -1,6 +1,22 @@
 import { useEffect, useState } from "react";
-import { Radio, Trophy, Clock3, AlertCircle } from "lucide-react";
-import { subscribeToLiveBroadcast, type LiveBroadcast } from "../backend/liveBroadcastRepository";
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  Clock3,
+  Copy,
+  Radio,
+  Sparkles,
+  Trophy,
+  Video
+} from "lucide-react";
+import {
+  getLiveBroadcastUrl,
+  subscribeToLiveBroadcast,
+  type LiveAiBounce,
+  type LiveBroadcast
+} from "../backend/liveBroadcastRepository";
+import { getAllCourtLines, getCourtXBounds, ITF_COURT } from "../lib/courtHomography";
 
 function formatAgo(iso: string, nowMs: number): string {
   const diffSec = Math.max(0, Math.floor((nowMs - new Date(iso).getTime()) / 1000));
@@ -19,6 +35,7 @@ export function LiveSpectatorScreen({ broadcastId }: { broadcastId: string }) {
   const [broadcast, setBroadcast] = useState<LiveBroadcast | undefined>();
   const [phase, setPhase] = useState<"loading" | "ready" | "not-found" | "error">("loading");
   const [errorMessage, setErrorMessage] = useState("");
+  const [copied, setCopied] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -62,13 +79,24 @@ export function LiveSpectatorScreen({ broadcastId }: { broadcastId: string }) {
     };
   }, [broadcastId]);
 
+  async function copyFeedUrl() {
+    const shareUrl = getLiveBroadcastUrl(broadcastId, broadcast);
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  }
+
   if (phase === "loading") {
     return (
       <main className="app-shell spectator-shell">
         <div className="spectator-card spectator-state">
           <Radio size={28} />
           <h1>Connecting to live match…</h1>
-          <p>Waiting for the latest score update.</p>
+          <p>Syncing live court telemetry and scoreboard.</p>
         </div>
       </main>
     );
@@ -80,7 +108,10 @@ export function LiveSpectatorScreen({ broadcastId }: { broadcastId: string }) {
         <div className="spectator-card spectator-state">
           <AlertCircle size={28} />
           <h1>Match not found</h1>
-          <p>This live match link is invalid or has ended.</p>
+          <p>This live match feed link has not started yet or has expired.</p>
+          <a className="hero-action compact spectator-home-btn" href="/">
+            <ArrowLeft size={16} /> Open AceTrack
+          </a>
         </div>
       </main>
     );
@@ -93,6 +124,9 @@ export function LiveSpectatorScreen({ broadcastId }: { broadcastId: string }) {
           <AlertCircle size={28} />
           <h1>Live link unavailable</h1>
           <p>{errorMessage || "Unable to load this match right now."}</p>
+          <a className="hero-action compact spectator-home-btn" href="/">
+            <ArrowLeft size={16} /> Open AceTrack
+          </a>
         </div>
       </main>
     );
@@ -106,22 +140,42 @@ export function LiveSpectatorScreen({ broadcastId }: { broadcastId: string }) {
   ];
   const isFinished = broadcast.status === "finished" || broadcast.winner !== undefined;
   const winnerName = broadcast.winner !== undefined ? broadcast.players[broadcast.winner] : undefined;
-  const { stats } = broadcast;
-  const streakLabel = stats.currentStreak.side !== undefined && stats.currentStreak.length > 0
-    ? `${broadcast.players[stats.currentStreak.side]} ×${stats.currentStreak.length}`
-    : "–";
+  const { stats, aiTelemetry, playByPlay } = broadcast;
+  const streakLabel =
+    stats.currentStreak.side !== undefined && stats.currentStreak.length > 0
+      ? `${broadcast.players[stats.currentStreak.side]} ×${stats.currentStreak.length}`
+      : "–";
+  const showAiCard = Boolean(
+    aiTelemetry?.active || (aiTelemetry?.bounces && aiTelemetry.bounces.length > 0) || aiTelemetry?.lastCall
+  );
 
   return (
     <main className="app-shell spectator-shell">
       <section className="spectator-layout">
         <header className="spectator-header">
-          <span className={isFinished ? "spectator-badge is-final" : "spectator-badge is-live"}>
-            {isFinished ? <Trophy size={14} /> : <span className="spectator-pulse" />}
-            {isFinished ? "Final" : "Live"}
-          </span>
-          <span className="spectator-meta">
-            <Clock3 size={14} /> {broadcast.elapsedLabel} · updated {formatAgo(broadcast.updatedAt, nowMs)}
-          </span>
+          <div className="spectator-header-left">
+            <a className="spectator-brand-link" href="/" aria-label="Back to AceTrack">
+              <ArrowLeft size={15} /> AceTrack
+            </a>
+            <span className={isFinished ? "spectator-badge is-final" : "spectator-badge is-live"}>
+              {isFinished ? <Trophy size={14} /> : <span className="spectator-pulse" />}
+              {isFinished ? "Final" : "Live Feed"}
+            </span>
+            {aiTelemetry?.active && (
+              <span className="spectator-ai-pill">
+                <Video size={13} /> AI Live Score
+              </span>
+            )}
+          </div>
+          <div className="spectator-header-right">
+            <span className="spectator-meta">
+              <Clock3 size={14} /> {broadcast.elapsedLabel} · {formatAgo(broadcast.updatedAt, nowMs)}
+            </span>
+            <button className="spectator-copy-btn" type="button" onClick={copyFeedUrl}>
+              {copied ? <Check size={14} /> : <Copy size={14} />}
+              {copied ? "Copied" : "Copy URL"}
+            </button>
+          </div>
         </header>
 
         <article className="spectator-board">
@@ -131,7 +185,11 @@ export function LiveSpectatorScreen({ broadcastId }: { broadcastId: string }) {
               {broadcast.server === 0 && !isFinished && <span className="serving-badge">Serving</span>}
               {broadcast.winner === 0 && <span className="serving-badge">Winner</span>}
             </div>
-            <div className={broadcast.server === 1 && !isFinished ? "spectator-player is-serving right" : "spectator-player right"}>
+            <div
+              className={
+                broadcast.server === 1 && !isFinished ? "spectator-player is-serving right" : "spectator-player right"
+              }
+            >
               <strong>{broadcast.players[1]}</strong>
               {broadcast.server === 1 && !isFinished && <span className="serving-badge">Serving</span>}
               {broadcast.winner === 1 && <span className="serving-badge">Winner</span>}
@@ -169,6 +227,60 @@ export function LiveSpectatorScreen({ broadcastId }: { broadcastId: string }) {
           </tbody>
         </table>
 
+        {showAiCard && (
+          <article className="spectator-ai-card">
+            <div className="spectator-ai-info">
+              <div className="spectator-ai-head">
+                <span className="eyebrow">
+                  <Sparkles size={13} /> AI Hawk-Eye Line Calling
+                </span>
+                {aiTelemetry?.lastCall && (
+                  <span className={aiTelemetry.lastCall.startsWith("OUT") ? "ai-call-chip is-out" : "ai-call-chip is-in"}>
+                    {aiTelemetry.lastCall}
+                  </span>
+                )}
+              </div>
+              <p className="spectator-ai-summary">
+                {aiTelemetry?.autoScore ? "AI Live Score active — points update automatically on line calls." : "Live 2D court tracking active."}
+              </p>
+              <div className="spectator-ai-metrics">
+                <div>
+                  <span>Rally shots</span>
+                  <strong>{aiTelemetry?.shotCount ?? 0}</strong>
+                </div>
+                <div>
+                  <span>Ball speed</span>
+                  <strong>{aiTelemetry?.speedKmh ? `${aiTelemetry.speedKmh} km/h` : "–"}</strong>
+                </div>
+                <div>
+                  <span>Bounces tracked</span>
+                  <strong>{aiTelemetry?.bounces?.length ?? 0}</strong>
+                </div>
+              </div>
+            </div>
+            <SpectatorBounceCourt bounces={aiTelemetry?.bounces ?? []} doubles={Boolean(aiTelemetry?.doubles)} />
+          </article>
+        )}
+
+        {playByPlay && playByPlay.length > 0 && (
+          <article className="spectator-feed-card">
+            <h2>Live play-by-play</h2>
+            <ul className="spectator-feed-list">
+              {playByPlay.slice(0, 8).map((item) => (
+                <li key={item.id} className="spectator-feed-item">
+                  <span className="spectator-feed-score">{item.score}</span>
+                  <div className="spectator-feed-text">
+                    <strong>{item.text}</strong>
+                    <small>{item.time}</small>
+                  </div>
+                  {item.source === "ai" && <span className="spectator-feed-tag is-ai">AI</span>}
+                  {item.isOut && <span className="spectator-feed-tag is-out">OUT</span>}
+                </li>
+              ))}
+            </ul>
+          </article>
+        )}
+
         <article className="spectator-stats-card">
           <h2>Match stats</h2>
           <div className="spectator-stats-grid">
@@ -203,9 +315,56 @@ export function LiveSpectatorScreen({ broadcastId }: { broadcastId: string }) {
               <strong>{stats.unforcedErrors[1]}</strong>
             </div>
           </div>
-          <p className="spectator-streak">Current streak: <strong>{streakLabel}</strong></p>
+          <p className="spectator-streak">
+            Current streak: <strong>{streakLabel}</strong>
+          </p>
         </article>
       </section>
     </main>
+  );
+}
+
+function SpectatorBounceCourt({ bounces, doubles }: { bounces: LiveAiBounce[]; doubles: boolean }) {
+  const [minX, maxX] = getCourtXBounds(doubles);
+  const spanX = maxX - minX;
+  const padX = 12;
+  const padY = 12;
+  const svgW = 104;
+  const svgH = 168;
+  const innerW = svgW - padX * 2;
+  const innerH = svgH - padY * 2;
+
+  const mapX = (x: number) => padX + ((x - minX) / spanX) * innerW;
+  const mapY = (y: number) => padY + (y / ITF_COURT.length) * innerH;
+
+  return (
+    <div className="spectator-court-wrap">
+      <svg viewBox={`0 0 ${svgW} ${svgH}`} className="ai-minimap-svg" aria-label="Live 2D Court Bounce Map">
+        <rect x="0" y="0" width={svgW} height={svgH} rx="10" fill="#183823" />
+        {getAllCourtLines(doubles).map((seg, idx) => (
+          <line
+            key={idx}
+            x1={mapX(seg.start.x)}
+            y1={mapY(seg.start.y)}
+            x2={mapX(seg.end.x)}
+            y2={mapY(seg.end.y)}
+            stroke={seg.kind === "net" ? "#cdea5f" : "rgba(255,255,255,0.75)"}
+            strokeWidth={seg.kind === "net" ? 2 : 1.1}
+            strokeDasharray={seg.kind === "net" ? "3 2" : undefined}
+          />
+        ))}
+        {bounces.map((b, idx) => (
+          <circle
+            key={idx}
+            cx={Math.max(4, Math.min(svgW - 4, mapX(b.courtX)))}
+            cy={Math.max(4, Math.min(svgH - 4, mapY(b.courtY)))}
+            r="4.4"
+            fill={b.isIn ? "#cdea5f" : "#ff2d78"}
+            stroke="#fff"
+            strokeWidth="1.2"
+          />
+        ))}
+      </svg>
+    </div>
   );
 }

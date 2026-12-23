@@ -15668,3 +15668,879 @@ input {
   cursor: not-allowed;
 }
 
+
+/* ==========================================================================
+   2026 Super-Responsive Overhaul: AI Live Score, Live Feed URL & Finish Gate
+   Covers 320px, 360px, 390px, 768x1024 tablet, 844x390 landscape, 1024px–1440px+
+   ========================================================================== */
+
+/* Global horizontal-overflow safety & accessible 44px touch rhythm */
+.screen,
+.ai-camera-panel,
+.live-link-card,
+.spectator-layout {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+/* --- AI Camera: 3-Tab Video Source Switcher, Stream URL Input & Live Score Chip --- */
+.ai-live-score-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  background: #16220a;
+  color: #cdea5f;
+}
+
+.ai-camera-badge.is-streaming {
+  background: rgba(220, 38, 38, 0.14);
+  color: #b91c1c;
+}
+
+.ai-camera-badge.is-error {
+  background: rgba(185, 28, 28, 0.16);
+  color: #991b1b;
+}
+
+.ai-source-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 5px;
+  border-radius: 14px;
+  background: #f3f7ea;
+}
+
+.ai-source-tab {
+  min-height: 42px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: #46533b;
+  font-size: 0.78rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  text-align: center;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ai-source-tab.active {
+  background: #1e2b11;
+  color: #cdea5f;
+  box-shadow: 0 4px 12px rgba(24, 34, 14, 0.16);
+}
+
+.ai-device-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #1e2b11;
+}
+
+.ai-device-row select {
+  flex: 1 1 180px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(30, 43, 17, 0.16);
+  background: #f6f9ef;
+  color: #1e2b11;
+  font: inherit;
+}
+
+.ai-stream-form {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: #f5f8ed;
+  border: 1px solid rgba(30, 43, 17, 0.1);
+}
+
+.ai-stream-input-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.ai-stream-icon {
+  color: #536b16;
+  flex-shrink: 0;
+}
+
+.ai-stream-input-row input {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(30, 43, 17, 0.16);
+  background: #ffffff;
+  color: #182019;
+  font-size: 0.84rem;
+}
+
+.ai-stream-input-row input:focus {
+  outline: 2px solid #cdea5f;
+  border-color: #9fc63a;
+}
+
+.ai-stream-connect-btn {
+  width: auto !important;
+  min-height: 42px !important;
+  padding: 0 14px !important;
+  border-radius: 10px !important;
+  font-size: 0.8rem !important;
+  white-space: nowrap;
+}
+
+.ai-stream-hint {
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: rgba(30, 43, 17, 0.68);
+}
+
+.ai-stream-hint code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(30, 43, 17, 0.08);
+  color: #1e2b11;
+}
+
+.ai-camera-cors-note {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(205, 234, 95, 0.22);
+  color: #263612;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+@media (max-width: 480px) {
+  .ai-source-tab {
+    font-size: 0.72rem;
+    padding: 6px 4px;
+    gap: 4px;
+  }
+
+  .ai-stream-input-row {
+    grid-template-columns: 1fr;
+  }
+
+  .ai-stream-icon {
+    display: none;
+  }
+
+  .ai-stream-connect-btn {
+    width: 100% !important;
+  }
+}
+
+/* --- Live Feed URL Card on LiveMatchScreen --- */
+.live-link-card {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  gap: 10px !important;
+  padding: 14px 16px !important;
+  border-radius: 20px !important;
+}
+
+.live-link-card.is-active {
+  background: linear-gradient(135deg, rgba(238, 248, 199, 0.92), rgba(255, 255, 255, 0.96)) !important;
+  box-shadow: var(--shadow-soft), inset 0 0 0 1.5px rgba(159, 198, 58, 0.45) !important;
+}
+
+.live-url-box {
+  width: 100%;
+  min-width: 0;
+}
+
+.live-url-input {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(30, 43, 17, 0.16);
+  background: rgba(255, 255, 255, 0.95);
+  color: #182019;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.live-link-actions {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+
+.live-link-actions > button,
+.live-link-actions > a.live-open-feed-btn {
+  width: auto !important;
+  min-height: 44px !important;
+  margin: 0 !important;
+  padding: 0 14px !important;
+  border-radius: 999px !important;
+  font-size: 0.82rem !important;
+  font-weight: 800 !important;
+  text-decoration: none;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px !important;
+  flex: 1 1 auto;
+}
+
+.is-live-feed-pill {
+  background: #dc2626 !important;
+  color: #ffffff !important;
+}
+
+/* --- Spectator Live Feed Screen Upgrades --- */
+.spectator-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.spectator-header-left,
+.spectator-header-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.spectator-brand-link {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(30, 43, 17, 0.12);
+  color: #1e2b11;
+  font-size: 0.8rem;
+  font-weight: 850;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.spectator-ai-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #16220a;
+  color: #cdea5f;
+  font-size: 0.74rem;
+  font-weight: 850;
+  text-transform: uppercase;
+}
+
+.spectator-copy-btn {
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: #cdea5f;
+  color: #16220a;
+  font-size: 0.78rem;
+  font-weight: 850;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.spectator-home-btn {
+  width: auto !important;
+  padding: 0 18px !important;
+  text-decoration: none;
+}
+
+.spectator-ai-card,
+.spectator-feed-card {
+  background: var(--surface, #fff);
+  border-radius: 24px;
+  padding: 18px 20px;
+  box-shadow: var(--shadow-soft), inset 0 0 0 1px rgba(38, 54, 31, 0.06);
+}
+
+.spectator-ai-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+}
+
+.spectator-ai-info {
+  display: grid;
+  gap: 10px;
+}
+
+.spectator-ai-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.spectator-ai-head .eyebrow {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.spectator-ai-summary {
+  margin: 0;
+  font-size: 0.86rem;
+  color: rgba(30, 43, 17, 0.75);
+}
+
+.spectator-ai-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.spectator-ai-metrics > div {
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: #f5f8ed;
+  display: grid;
+  gap: 2px;
+}
+
+.spectator-ai-metrics span {
+  font-size: 0.7rem;
+  color: rgba(30, 43, 17, 0.62);
+}
+
+.spectator-ai-metrics strong {
+  font-size: 0.94rem;
+  color: #1e2b11;
+}
+
+.spectator-court-wrap {
+  padding: 8px;
+  border-radius: 16px;
+  background: #f5f8ee;
+  justify-self: center;
+}
+
+.spectator-feed-card {
+  display: grid;
+  gap: 12px;
+}
+
+.spectator-feed-card h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.spectator-feed-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.spectator-feed-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: #f6f9ef;
+}
+
+.spectator-feed-score {
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: #1e2b11;
+  color: #cdea5f;
+  font-size: 0.76rem;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.spectator-feed-text {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.spectator-feed-text strong {
+  font-size: 0.86rem;
+  color: #182019;
+  overflow-wrap: anywhere;
+}
+
+.spectator-feed-text small {
+  font-size: 0.72rem;
+  color: rgba(30, 43, 17, 0.58);
+}
+
+.spectator-feed-tag {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 900;
+}
+
+.spectator-feed-tag.is-ai {
+  background: #cdea5f;
+  color: #16220a;
+}
+
+.spectator-feed-tag.is-out {
+  background: #ff2d78;
+  color: #ffffff;
+}
+
+@media (max-width: 520px) {
+  .spectator-ai-card {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* --- Social Screen Finish-Gate Fixes (Desktop & Tablet) --- */
+.social-screen .distance-control-card,
+.social-screen .tennis-court-card,
+.social-screen .gps-card,
+.social-screen .friend-search-card {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+.social-screen .distance-control-card > *,
+.social-screen .tennis-court-card > *,
+.social-screen .gps-card > * {
+  grid-column: 1 / -1 !important;
+}
+
+@media (min-width: 1024px) {
+  .social-screen .friend-search-controls {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 10px !important;
+  }
+
+  .social-screen .friend-search-controls input {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .social-screen .friend-search-controls .hero-action {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+}
+
+/* --- Live Match: Portrait & Tablet (<1024px, excluding short phone landscape) ---
+   Eliminates the 601px–1023px grid dead zone where AI Camera was crushed to 16px
+   and "Voice ready" overlapped the SET table. */
+@media (max-width: 1023px) {
+  .app-shell.is-live-shell {
+    padding: 0 !important;
+  }
+
+  .phone-frame.is-live {
+    width: min(100%, 760px) !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    min-height: 0 !important;
+    margin: 0 auto !important;
+    border-radius: 0 !important;
+  }
+
+  .phone-frame.is-live .live-screen {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 12px !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    padding: max(14px, env(safe-area-inset-top, 0px)) clamp(14px, 3.5vw, 24px) max(28px, env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  .phone-frame.is-live .live-command-bar {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    flex: 0 0 auto !important;
+    order: 1 !important;
+  }
+
+  .phone-frame.is-live .live-command-bar > div:first-child {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 8px !important;
+    width: 100% !important;
+  }
+
+  .phone-frame.is-live .live-top-actions {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    gap: 6px !important;
+    width: 100% !important;
+    position: static !important;
+  }
+
+  .phone-frame.is-live .live-top-actions > span {
+    display: none !important;
+  }
+
+  .phone-frame.is-live .live-top-actions button {
+    width: auto !important;
+    min-width: 42px !important;
+    min-height: 40px !important;
+    padding: 0 11px !important;
+    flex: 0 0 auto !important;
+    white-space: nowrap !important;
+    font-size: 0.76rem !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 5px !important;
+  }
+
+  .phone-frame.is-live .live-top-actions button.danger {
+    margin-left: auto !important;
+  }
+
+  .phone-frame.is-live .live-screen > .live-score-stage {
+    order: 2 !important;
+    flex: 0 0 auto !important;
+    min-height: 224px !important;
+    height: auto !important;
+    padding: 56px 16px 22px !important;
+  }
+
+  .phone-frame.is-live .live-screen > .live-score-stage .stage-score {
+    font-size: clamp(4.4rem, 17vw, 7.2rem) !important;
+    line-height: 1 !important;
+    padding-top: 12px !important;
+  }
+
+  .phone-frame.is-live .live-screen > .live-score-stage .stage-score.long {
+    font-size: clamp(2.5rem, 10vw, 4.4rem) !important;
+  }
+
+  .phone-frame.is-live .live-screen > .ai-camera-panel {
+    order: 3 !important;
+    flex: 0 0 auto !important;
+  }
+
+  .phone-frame.is-live .live-screen > .point-actions {
+    order: 4 !important;
+    flex: 0 0 auto !important;
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .phone-frame.is-live .live-screen > .point-actions .match-action.primary,
+  .phone-frame.is-live .live-screen > .point-actions .match-action.opponent {
+    grid-column: span 1 !important;
+    min-height: 84px !important;
+  }
+
+  .phone-frame.is-live .live-screen > .point-actions .match-action {
+    min-height: 58px !important;
+  }
+
+  .phone-frame.is-live .live-screen > .live-link-card {
+    order: 5 !important;
+    flex: 0 0 auto !important;
+  }
+
+  .phone-frame.is-live .live-screen > .set-table {
+    order: 6 !important;
+    display: table !important;
+    position: static !important;
+    width: 100% !important;
+    max-height: none !important;
+    margin: 0 !important;
+    flex: 0 0 auto !important;
+    overflow: visible !important;
+  }
+
+  .phone-frame.is-live .live-screen > .live-remote-row {
+    order: 7 !important;
+    position: static !important;
+    flex: 0 0 auto !important;
+    margin: 0 !important;
+    background: var(--surface, #fff);
+    border-radius: 16px;
+    padding: 10px 14px !important;
+    min-height: 44px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    box-shadow: var(--shadow-soft), inset 0 0 0 1px rgba(38, 54, 31, 0.055);
+  }
+
+  .phone-frame.is-live .live-screen > .live-stats-card {
+    order: 8 !important;
+    flex: 0 0 auto !important;
+  }
+
+  .phone-frame.is-live .live-screen > .watch-remote-card {
+    order: 9 !important;
+    display: grid !important;
+    flex: 0 0 auto !important;
+  }
+
+  .phone-frame.is-live .live-screen > .voice-assist-panel.needs-choice {
+    order: 4 !important;
+    flex: 0 0 auto !important;
+  }
+}
+
+/* --- Phone Tripod Landscape (700px–1023px wide, <=520px tall) --- */
+@media (min-width: 700px) and (max-width: 1023px) and (max-height: 520px) and (orientation: landscape) {
+  .phone-frame.is-live {
+    width: 100vw !important;
+    max-width: none !important;
+  }
+
+  .phone-frame.is-live .live-screen {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr) !important;
+    grid-template-rows: repeat(3, max-content) !important;
+    grid-auto-rows: max-content !important;
+    gap: 8px 14px !important;
+    overflow-y: auto !important;
+    padding: 10px 14px !important;
+  }
+
+  .phone-frame.is-live .live-command-bar {
+    grid-column: 1 / -1 !important;
+    grid-row: 1 !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+  }
+
+  .phone-frame.is-live .live-command-bar > div:first-child {
+    width: auto !important;
+  }
+
+  .phone-frame.is-live .live-top-actions {
+    width: auto !important;
+    justify-content: flex-end !important;
+  }
+
+  .phone-frame.is-live .live-screen > .live-score-stage {
+    grid-column: 1 !important;
+    grid-row: 2 !important;
+    min-height: 220px !important;
+    height: 100% !important;
+  }
+
+  .phone-frame.is-live .live-screen > .ai-camera-panel {
+    grid-column: 1 !important;
+    grid-row: 3 !important;
+  }
+
+  .phone-frame.is-live .live-screen > .point-actions {
+    grid-column: 2 !important;
+    grid-row: 2 !important;
+    align-self: start !important;
+  }
+
+  .phone-frame.is-live .live-screen > .live-link-card {
+    grid-column: 2 !important;
+    grid-row: 3 !important;
+  }
+
+  .phone-frame.is-live .live-screen > .set-table,
+  .phone-frame.is-live .live-screen > .watch-remote-card,
+  .phone-frame.is-live .live-screen > .live-stats-card,
+  .phone-frame.is-live .live-screen > .live-remote-row {
+    display: none !important;
+  }
+}
+
+/* --- Desktop Live Match (>=1024px): Scrollable 2-Column Command Deck, Zero Overlap --- */
+@media (min-width: 1024px) {
+  .phone-frame.is-live {
+    width: 100vw !important;
+    max-width: none !important;
+    height: 100dvh !important;
+    border-radius: 0 !important;
+  }
+
+  .phone-frame.is-live .live-screen {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1.25fr) minmax(360px, 430px) !important;
+    grid-template-rows: repeat(6, max-content) !important;
+    grid-auto-rows: max-content !important;
+    align-items: start !important;
+    align-content: start !important;
+    gap: 14px 22px !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    padding: 18px 28px 36px !important;
+  }
+
+  .phone-frame.is-live .live-command-bar {
+    grid-column: 1 / -1 !important;
+    grid-row: 1 !important;
+  }
+
+  .phone-frame.is-live .live-screen > .live-score-stage {
+    grid-column: 1 !important;
+    grid-row: 2 / span 2 !important;
+    height: auto !important;
+    min-height: 320px !important;
+    padding: 64px 24px 28px !important;
+  }
+
+  .phone-frame.is-live .live-screen > .live-score-stage .stage-score {
+    font-size: clamp(6rem, 11vw, 10.5rem) !important;
+    line-height: 1 !important;
+  }
+
+  .phone-frame.is-live .live-screen > .ai-camera-panel {
+    grid-column: 1 !important;
+    grid-row: 4 !important;
+  }
+
+  .phone-frame.is-live .live-screen > .live-link-card {
+    grid-column: 1 !important;
+    grid-row: 5 !important;
+    display: grid !important;
+  }
+
+  .phone-frame.is-live .live-screen > .live-stats-card {
+    grid-column: 1 !important;
+    grid-row: 6 !important;
+  }
+
+  .phone-frame.is-live .live-screen > .set-table {
+    display: table !important;
+    grid-column: 2 !important;
+    grid-row: 2 !important;
+    max-height: none !important;
+    margin: 0 !important;
+  }
+
+  .phone-frame.is-live .live-screen > .live-remote-row {
+    grid-column: 2 !important;
+    grid-row: 3 !important;
+    margin: 0 !important;
+    background: var(--surface, #fff);
+    border-radius: 16px;
+    padding: 10px 14px !important;
+    box-shadow: var(--shadow-soft), inset 0 0 0 1px rgba(38, 54, 31, 0.055);
+  }
+
+  .phone-frame.is-live .live-screen > .point-actions {
+    grid-column: 2 !important;
+    grid-row: 4 / span 3 !important;
+    margin-top: 0 !important;
+    align-self: start !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+}
+
+/* --- Ultra-Narrow Phones (320px–359px): Zero Overflow on 5-Tab Nav, Cards & Buttons --- */
+@media (max-width: 359px) {
+  .content {
+    padding-left: 12px !important;
+    padding-right: 12px !important;
+  }
+
+  .bottom-nav {
+    left: 8px !important;
+    right: 8px !important;
+    padding: 6px 4px !important;
+    gap: 2px !important;
+  }
+
+  .bottom-nav button {
+    padding: 6px 1px !important;
+    min-height: 52px !important;
+  }
+
+  .bottom-nav button svg {
+    width: 18px !important;
+    height: 18px !important;
+  }
+
+  .bottom-nav button span {
+    font-size: 0.62rem !important;
+  }
+
+  .home-screen h1,
+  .simple-header h1,
+  .complete-screen .celebration h1 {
+    font-size: 2.05rem !important;
+  }
+
+  .phone-frame.is-live .live-top-actions button {
+    padding: 0 8px !important;
+    font-size: 0.71rem !important;
+  }
+
+  .ai-camera-panel {
+    padding: 10px !important;
+  }
+
+  .ai-camera-buttons > button {
+    width: 100% !important;
+  }
+}
+
+@media (min-width: 700px) {
+  .phone-frame.is-live .live-screen > .ai-camera-panel,
+  .phone-frame.is-live .live-screen > .live-link-card,
+  .phone-frame.is-live .live-screen > .live-stats-card {
+    min-height: min-content !important;
+  }
+}
+
+@media (max-width: 1023px) {
+  .phone-frame.is-live .live-screen > .point-actions {
+    width: 100% !important;
+    max-width: none !important;
+    align-self: stretch !important;
+  }
+}

@@ -12,7 +12,10 @@ export type NormalizedBox = {
 export type FrameDetection = {
   persons: NormalizedBox[];
   balls: NormalizedBox[];
+  tainted?: boolean;
 };
+
+export type VisionFrameSource = HTMLVideoElement | HTMLCanvasElement;
 
 const TASKS_VISION_VERSION = "1.5.0";
 const WASM_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${TASKS_VISION_VERSION}/wasm`;
@@ -20,7 +23,7 @@ const MODEL_URL =
   "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite";
 
 type DetectorLike = {
-  detectForVideo: (video: HTMLVideoElement, timestampMs: number) => {
+  detectForVideo: (source: VisionFrameSource, timestampMs: number) => {
     detections: Array<{
       categories: Array<{ categoryName?: string; score?: number }>;
       boundingBox?: { originX: number; originY: number; width: number; height: number };
@@ -32,6 +35,22 @@ type DetectorLike = {
 let detectorPromise: Promise<DetectorLike> | undefined;
 let cachedDetector: DetectorLike | undefined;
 let lastTimestampMs = 0;
+
+function getSourceDimensions(source: VisionFrameSource): { width: number; height: number; ready: boolean } {
+  if (typeof HTMLVideoElement !== "undefined" && source instanceof HTMLVideoElement) {
+    return {
+      width: source.videoWidth,
+      height: source.videoHeight,
+      ready: source.readyState >= 2 && source.videoWidth > 0 && source.videoHeight > 0
+    };
+  }
+  const canvas = source as HTMLCanvasElement;
+  return {
+    width: canvas.width,
+    height: canvas.height,
+    ready: canvas.width > 0 && canvas.height > 0
+  };
+}
 
 export async function loadObjectDetector(): Promise<DetectorLike> {
   if (cachedDetector) return cachedDetector;
@@ -49,8 +68,8 @@ export async function loadObjectDetector(): Promise<DetectorLike> {
         maxResults: 8,
         categoryAllowlist: ["person", "sports ball"]
       });
-      cachedDetector = gpuDetector;
-      return gpuDetector;
+      cachedDetector = gpuDetector as unknown as DetectorLike;
+      return cachedDetector;
     } catch {
       const cpuDetector = await vision.ObjectDetector.createFromOptions(filesetResolver, {
         baseOptions: { modelAssetPath: MODEL_URL, delegate: "CPU" },
@@ -59,8 +78,8 @@ export async function loadObjectDetector(): Promise<DetectorLike> {
         maxResults: 8,
         categoryAllowlist: ["person", "sports ball"]
       });
-      cachedDetector = cpuDetector;
-      return cpuDetector;
+      cachedDetector = cpuDetector as unknown as DetectorLike;
+      return cachedDetector;
     }
   })().catch((error) => {
     detectorPromise = undefined;
@@ -83,8 +102,9 @@ export function disposeObjectDetector() {
   }
 }
 
-export function detectFrame(video: HTMLVideoElement, timestampMs: number): FrameDetection {
-  if (!cachedDetector || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+export function detectFrame(source: VisionFrameSource, timestampMs: number): FrameDetection {
+  const { width: vw, height: vh, ready } = getSourceDimensions(source);
+  if (!cachedDetector || !ready) {
     return { persons: [], balls: [] };
   }
 
@@ -92,9 +112,14 @@ export function detectFrame(video: HTMLVideoElement, timestampMs: number): Frame
   const safeTimestamp = Math.max(timestampMs, lastTimestampMs + 1);
   lastTimestampMs = safeTimestamp;
 
-  const result = cachedDetector.detectForVideo(video, safeTimestamp);
-  const vw = video.videoWidth;
-  const vh = video.videoHeight;
+  let result: ReturnType<DetectorLike["detectForVideo"]>;
+  try {
+    result = cachedDetector.detectForVideo(source, safeTimestamp);
+  } catch (err) {
+    const isSecurity = err instanceof DOMException && err.name === "SecurityError";
+    return { persons: [], balls: [], tainted: isSecurity };
+  }
+
   const persons: NormalizedBox[] = [];
   const balls: NormalizedBox[] = [];
 
@@ -140,6 +165,7 @@ export class ColorMotionBallFinder {
   private prevGray?: Uint8Array;
   private targetWidth = 160;
   private minAreaPixels = 4;
+  public isTainted = false;
 
   constructor() {
     this.canvas = document.createElement("canvas");
@@ -148,23 +174,33 @@ export class ColorMotionBallFinder {
 
   reset() {
     this.prevGray = undefined;
+    this.isTainted = false;
   }
 
-  find(video: HTMLVideoElement): { x: number; y: number; confidence: number } | undefined {
-    if (!this.ctx || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+  find(source: VisionFrameSource): { x: number; y: number; confidence: number } | undefined {
+    const { width: vw, height: vh, ready } = getSourceDimensions(source);
+    if (!this.ctx || !ready) {
       return undefined;
     }
 
     const w = this.targetWidth;
-    const h = Math.max(1, Math.round((video.videoHeight / video.videoWidth) * w));
+    const h = Math.max(1, Math.round((vh / vw) * w));
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
       this.prevGray = undefined;
     }
 
-    this.ctx.drawImage(video, 0, 0, w, h);
-    const data = this.ctx.getImageData(0, 0, w, h).data;
+    let data: Uint8ClampedArray;
+    try {
+      this.ctx.drawImage(source, 0, 0, w, h);
+      data = this.ctx.getImageData(0, 0, w, h).data;
+      this.isTainted = false;
+    } catch {
+      this.isTainted = true;
+      return undefined;
+    }
+
     const totalPixels = w * h;
     const gray = new Uint8Array(totalPixels);
     const mask = new Uint8Array(totalPixels);

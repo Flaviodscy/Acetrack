@@ -1,10 +1,20 @@
-import { useEffect, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+  type PointerEvent as ReactPointerEvent
+} from "react";
 import {
   ArrowLeftRight,
+  Camera,
   Check,
   Film,
+  Link2,
   Loader2,
   Lock,
+  Radio,
   RotateCcw,
   Sparkles,
   Unlock,
@@ -13,12 +23,14 @@ import {
   VolumeX,
   X
 } from "lucide-react";
-import { ColorMotionBallFinder, detectFrame, loadObjectDetector } from "../lib/aiVision";
+import { ColorMotionBallFinder, detectFrame, loadObjectDetector, type VisionFrameSource } from "../lib/aiVision";
 import { saveClip, type ClipBounceMeta, type ClipMeta } from "../lib/clipStore";
+import type { LiveAiTelemetry } from "../backend/liveBroadcastRepository";
 import {
   DEFAULT_COURT_CORNERS,
   getAllCourtLines,
   getCourtXBounds,
+  imageToCourt,
   isValidConvexQuad,
   ITF_COURT,
   projectCourtLines,
@@ -34,14 +46,19 @@ type CameraPhase =
   | "tracking"
   | "ball-lost"
   | "ready-file"
+  | "connecting-stream"
+  | "streaming"
   | "error";
 
-type AiSettingsV2 = {
+type SourceMode = "camera" | "stream" | "file";
+
+type AiSettingsV3 = {
   corners: [ImagePoint, ImagePoint, ImagePoint, ImagePoint];
   farSidePlayer: 0 | 1;
   doubles: boolean;
   autoScore: boolean;
   voiceCalls: boolean;
+  streamUrl: string;
 };
 
 type PointOutcomeBanner = {
@@ -59,24 +76,30 @@ type PendingClip = {
   durationMs: number;
 };
 
-const SETTINGS_KEY = "acetrack:ai-camera-v2";
+type CameraDeviceOption = {
+  deviceId: string;
+  label: string;
+};
+
+const SETTINGS_KEY = "acetrack:ai-camera-v3";
 const MAX_TRAIL = 18;
 const TARGET_INTERVAL_MS = 1000 / 15;
 const CORNER_LABELS = ["FL", "FR", "NR", "NL"] as const;
 
-function readSettings(defaultVoice: boolean): AiSettingsV2 {
+function readSettings(defaultVoice: boolean): AiSettingsV3 {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) {
       return {
-        corners: [...DEFAULT_COURT_CORNERS.map((p) => ({ ...p }))] as AiSettingsV2["corners"],
+        corners: [...DEFAULT_COURT_CORNERS.map((p) => ({ ...p }))] as AiSettingsV3["corners"],
         farSidePlayer: 1,
         doubles: false,
-        autoScore: false,
-        voiceCalls: defaultVoice
+        autoScore: true,
+        voiceCalls: defaultVoice,
+        streamUrl: ""
       };
     }
-    const parsed = JSON.parse(raw) as Partial<AiSettingsV2>;
+    const parsed = JSON.parse(raw) as Partial<AiSettingsV3>;
     const validCorners =
       Array.isArray(parsed.corners) &&
       parsed.corners.length === 4 &&
@@ -84,25 +107,27 @@ function readSettings(defaultVoice: boolean): AiSettingsV2 {
 
     return {
       corners: validCorners
-        ? (parsed.corners as AiSettingsV2["corners"])
-        : ([...DEFAULT_COURT_CORNERS.map((p) => ({ ...p }))] as AiSettingsV2["corners"]),
+        ? (parsed.corners as AiSettingsV3["corners"])
+        : ([...DEFAULT_COURT_CORNERS.map((p) => ({ ...p }))] as AiSettingsV3["corners"]),
       farSidePlayer: parsed.farSidePlayer === 0 ? 0 : 1,
       doubles: Boolean(parsed.doubles),
-      autoScore: Boolean(parsed.autoScore),
-      voiceCalls: typeof parsed.voiceCalls === "boolean" ? parsed.voiceCalls : defaultVoice
+      autoScore: typeof parsed.autoScore === "boolean" ? parsed.autoScore : true,
+      voiceCalls: typeof parsed.voiceCalls === "boolean" ? parsed.voiceCalls : defaultVoice,
+      streamUrl: typeof parsed.streamUrl === "string" ? parsed.streamUrl : ""
     };
   } catch {
     return {
-      corners: [...DEFAULT_COURT_CORNERS.map((p) => ({ ...p }))] as AiSettingsV2["corners"],
+      corners: [...DEFAULT_COURT_CORNERS.map((p) => ({ ...p }))] as AiSettingsV3["corners"],
       farSidePlayer: 1,
       doubles: false,
-      autoScore: false,
-      voiceCalls: defaultVoice
+      autoScore: true,
+      voiceCalls: defaultVoice,
+      streamUrl: ""
     };
   }
 }
 
-function writeSettings(settings: AiSettingsV2) {
+function writeSettings(settings: AiSettingsV3) {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
   } catch {
@@ -138,48 +163,72 @@ function speakLine(text: string) {
 
 function formatEndReason(reason: string): string {
   switch (reason) {
-    case "out_bounce": return "Out";
-    case "double_bounce": return "Double bounce";
-    case "net_hit": return "Net";
-    default: return "Rally end";
+    case "out_bounce":
+      return "Out";
+    case "double_bounce":
+      return "Double bounce";
+    case "net_hit":
+      return "Net";
+    default:
+      return "Rally end";
   }
+}
+
+function looksLikeMjpegUrl(url: string): boolean {
+  return /(\.mjpg|\.mjpeg|\/mjpeg|\/mjpg|action=stream|:8080\/video|\/video\.cgi)/i.test(url);
+}
+
+function looksLikeHlsUrl(url: string): boolean {
+  return /\.m3u8(\?|$)/i.test(url);
 }
 
 export function AiCameraPanel({
   playerNames,
   matchId,
   scoreLabel,
+  pointDisplay,
   voiceEnabled = true,
   onConfirmPoint,
   onOverrideLastPoint,
   onUndoPoint,
   onClipSaved,
+  onTelemetryChange,
   onClose
 }: {
   playerNames: [string, string];
   matchId: string;
   scoreLabel: string;
+  pointDisplay?: [string, string];
   voiceEnabled?: boolean;
   onConfirmPoint: (player: 0 | 1) => void;
   onOverrideLastPoint?: (player: 0 | 1) => void;
   onUndoPoint?: () => void;
   onClipSaved: (meta: ClipMeta) => void;
+  onTelemetryChange?: (telemetry: LiveAiTelemetry) => void;
   onClose: () => void;
 }) {
   const initial = readSettings(voiceEnabled);
   const [phase, setPhase] = useState<CameraPhase>("requesting");
   const [statusNote, setStatusNote] = useState("Requesting camera access…");
-  const [corners, setCorners] = useState<AiSettingsV2["corners"]>(initial.corners);
+  const [corners, setCorners] = useState<AiSettingsV3["corners"]>(initial.corners);
   const [isLocked, setIsLocked] = useState(false);
   const [farSidePlayer, setFarSidePlayer] = useState<0 | 1>(initial.farSidePlayer);
   const [doubles, setDoubles] = useState(initial.doubles);
   const [autoScore, setAutoScore] = useState(initial.autoScore);
   const [voiceCalls, setVoiceCalls] = useState(initial.voiceCalls);
+  const [streamUrlInput, setStreamUrlInput] = useState(initial.streamUrl);
+  const [activeStreamUrl, setActiveStreamUrl] = useState("");
+  const [isMjpegStream, setIsMjpegStream] = useState(false);
+  const [corsNotice, setCorsNotice] = useState("");
+  const [cameraDevices, setCameraDevices] = useState<CameraDeviceOption[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
   const [outcome, setOutcome] = useState<PointOutcomeBanner | undefined>();
   const [pendingClip, setPendingClip] = useState<PendingClip | undefined>();
   const [recentBounces, setRecentBounces] = useState<WebBounceEvent[]>([]);
   const [lastCallBadge, setLastCallBadge] = useState<string>("");
-  const [mode, setMode] = useState<"camera" | "file">("camera");
+  const [liveShotCount, setLiveShotCount] = useState(0);
+  const [liveSpeedKmh, setLiveSpeedKmh] = useState(0);
+  const [mode, setMode] = useState<SourceMode>("camera");
   const [fileError, setFileError] = useState("");
   const [ballCount, setBallCount] = useState(0);
   const [personCount, setPersonCount] = useState(0);
@@ -188,8 +237,11 @@ export function AiCameraPanel({
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const mjpegImgRef = useRef<HTMLImageElement | null>(null);
+  const mjpegBufferCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const hlsRef = useRef<{ destroy: () => void } | null>(null);
   const fileUrlRef = useRef<string | undefined>(undefined);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recorderChunksRef = useRef<Blob[]>([]);
@@ -201,6 +253,7 @@ export function AiCameraPanel({
   const lastProcessRef = useRef<number>(0);
   const trailRef = useRef<Array<{ x: number; y: number }>>([]);
   const lastSeenBallRef = useRef<number>(0);
+  const prevCourtPosRef = useRef<{ x: number; y: number; t: number } | undefined>(undefined);
   const modelReadyRef = useRef<boolean>(false);
 
   const engineRef = useRef<BounceRallyEngine>(
@@ -215,6 +268,12 @@ export function AiCameraPanel({
   const voiceCallsRef = useRef(voiceCalls);
   const playerNamesRef = useRef(playerNames);
   const scoreLabelRef = useRef(scoreLabel);
+  const pointDisplayRef = useRef(pointDisplay);
+  const modeRef = useRef<SourceMode>(mode);
+  const isMjpegRef = useRef(isMjpegStream);
+  const liveShotCountRef = useRef(0);
+  const liveSpeedKmhRef = useRef(0);
+  const lastCallBadgeRef = useRef("");
   const recentBouncesRef = useRef<WebBounceEvent[]>([]);
 
   const quadIsValid = isValidConvexQuad(corners);
@@ -227,8 +286,15 @@ export function AiCameraPanel({
     voiceCallsRef.current = voiceCalls;
     engineRef.current.doubles = doubles;
     engineRef.current.farSidePlayer = farSidePlayer;
-    writeSettings({ corners, farSidePlayer, doubles, autoScore, voiceCalls });
-  }, [corners, farSidePlayer, doubles, autoScore, voiceCalls]);
+    writeSettings({
+      corners,
+      farSidePlayer,
+      doubles,
+      autoScore,
+      voiceCalls,
+      streamUrl: streamUrlInput
+    });
+  }, [corners, farSidePlayer, doubles, autoScore, voiceCalls, streamUrlInput]);
 
   useEffect(() => {
     playerNamesRef.current = playerNames;
@@ -237,12 +303,56 @@ export function AiCameraPanel({
 
   useEffect(() => {
     scoreLabelRef.current = scoreLabel;
-  }, [scoreLabel]);
+    pointDisplayRef.current = pointDisplay;
+  }, [scoreLabel, pointDisplay]);
+
+  useEffect(() => {
+    modeRef.current = mode;
+    isMjpegRef.current = isMjpegStream;
+  }, [mode, isMjpegStream]);
+
+  useEffect(() => {
+    onTelemetryChange?.({
+      active: true,
+      autoScore,
+      doubles,
+      sourceMode: mode,
+      lastCall: lastCallBadge || undefined,
+      shotCount: liveShotCount,
+      speedKmh: liveSpeedKmh || undefined,
+      bounces: recentBounces.slice(-8).map((b) => ({
+        courtX: b.courtPoint.x,
+        courtY: b.courtPoint.y,
+        isIn: b.call.isIn,
+        marginCm: b.call.marginCm
+      }))
+    });
+  }, [autoScore, doubles, mode, lastCallBadge, liveShotCount, liveSpeedKmh, recentBounces]);
+
+  useEffect(() => {
+    return () => {
+      onTelemetryChange?.({
+        active: false,
+        autoScore: autoScoreRef.current
+      });
+    };
+  }, []);
 
   function clearStopTimer() {
     if (recordStopTimerRef.current !== undefined) {
       window.clearTimeout(recordStopTimerRef.current);
       recordStopTimerRef.current = undefined;
+    }
+  }
+
+  function destroyHls() {
+    if (hlsRef.current) {
+      try {
+        hlsRef.current.destroy();
+      } catch {
+        // Ignore HLS cleanup errors
+      }
+      hlsRef.current = null;
     }
   }
 
@@ -296,6 +406,13 @@ export function AiCameraPanel({
     if (recorderRef.current && recorderRef.current.state !== "inactive") return;
 
     let stream: MediaStream | null = streamRef.current;
+    if (!stream && isMjpegRef.current && mjpegBufferCanvasRef.current) {
+      try {
+        stream = mjpegBufferCanvasRef.current.captureStream?.(15) ?? null;
+      } catch {
+        stream = null;
+      }
+    }
     if (!stream && videoRef.current) {
       const maybeCapture = videoRef.current as HTMLVideoElement & {
         captureStream?: () => MediaStream;
@@ -324,11 +441,12 @@ export function AiCameraPanel({
       rallyStartMsRef.current = performance.now();
       setIsRecording(true);
     } catch {
-      // Skip recording if unsupported
+      // Skip recording if stream is cross-origin tainted or unsupported
     }
   }
 
   function stopCameraStream() {
+    destroyHls();
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
@@ -337,11 +455,38 @@ export function AiCameraPanel({
       URL.revokeObjectURL(fileUrlRef.current);
       fileUrlRef.current = undefined;
     }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+  }
+
+  function resetTrackingState() {
+    engineRef.current.reset();
+    colorFinderRef.current.reset();
+    trailRef.current = [];
+    recentBouncesRef.current = [];
+    prevCourtPosRef.current = undefined;
+    liveShotCountRef.current = 0;
+    liveSpeedKmhRef.current = 0;
+    lastCallBadgeRef.current = "";
+    setRecentBounces([]);
+    setLastCallBadge("");
+    setLiveShotCount(0);
+    setLiveSpeedKmh(0);
+    setOutcome(undefined);
+    setPendingClip(undefined);
+    setCorsNotice("");
   }
 
   async function persistClip(
     winner: 0 | 1,
-    metaDetails: { shotCount: number; endReason: string; bounces: ClipBounceMeta[]; startTimeMs?: number; endTimeMs?: number },
+    metaDetails: {
+      shotCount: number;
+      endReason: string;
+      bounces: ClipBounceMeta[];
+      startTimeMs?: number;
+      endTimeMs?: number;
+    },
     clipPromise?: Promise<PendingClip | undefined>,
     directClip?: PendingClip
   ) {
@@ -376,11 +521,11 @@ export function AiCameraPanel({
     balls: Array<{ x: number; y: number; w: number; h: number; confidence: number }>
   ) {
     const canvas = canvasRef.current;
-    const video = videoRef.current;
-    if (!canvas || !video) return;
+    const stage = stageRef.current;
+    if (!canvas || !stage) return;
 
-    const width = video.clientWidth || 320;
-    const height = video.clientHeight || 180;
+    const width = stage.clientWidth || 320;
+    const height = stage.clientHeight || 180;
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
@@ -433,11 +578,14 @@ export function AiCameraPanel({
     const farName = playerNamesRef.current[farSidePlayerRef.current];
     const nearName = playerNamesRef.current[farSidePlayerRef.current === 0 ? 1 : 0];
     ctx.font = "700 11px system-ui, -apple-system, sans-serif";
-    const farX = ((activeCorners[0].x + activeCorners[1].x) * 0.5) * width;
-    const farY = Math.max(18, ((activeCorners[0].y + activeCorners[1].y) * 0.5) * height - 10);
-    const nearX = ((activeCorners[2].x + activeCorners[3].x) * 0.5) * width;
-    const nearY = Math.min(height - 8, ((activeCorners[2].y + activeCorners[3].y) * 0.5) * height + 14);
-    for (const [label, tx, ty] of [[`${farName} (Far)`, farX, farY], [`${nearName} (Near)`, nearX, nearY]] as const) {
+    const farX = (activeCorners[0].x + activeCorners[1].x) * 0.5 * width;
+    const farY = Math.max(44, (activeCorners[0].y + activeCorners[1].y) * 0.5 * height - 10);
+    const nearX = (activeCorners[2].x + activeCorners[3].x) * 0.5 * width;
+    const nearY = Math.min(height - 8, (activeCorners[2].y + activeCorners[3].y) * 0.5 * height + 14);
+    for (const [label, tx, ty] of [
+      [`${farName} (Far)`, farX, farY],
+      [`${nearName} (Near)`, nearX, nearY]
+    ] as const) {
       const tw = ctx.measureText(label).width;
       ctx.fillStyle = "rgba(18, 28, 12, 0.72)";
       ctx.fillRect(tx - tw / 2 - 6, ty - 12, tw + 12, 17);
@@ -491,6 +639,86 @@ export function AiCameraPanel({
       ctx.fill();
       ctx.stroke();
     }
+
+    // On-Video Broadcast AI Live Score HUD (top-left)
+    const pts = pointDisplayRef.current ? `${pointDisplayRef.current[0]}–${pointDisplayRef.current[1]}` : scoreLabelRef.current;
+    const hudLine1 = `${autoScoreRef.current ? "AI LIVE SCORE · ON" : "AI LINE ASSIST"}  |  ${pts}`;
+    const hudParts = [`Shots: ${liveShotCountRef.current}`];
+    if (liveSpeedKmhRef.current > 0) hudParts.push(`${liveSpeedKmhRef.current} km/h`);
+    const hudLine2 = `${playerNamesRef.current[0]} vs ${playerNamesRef.current[1]} · ${hudParts.join(" · ")}`;
+
+    ctx.save();
+    ctx.font = "800 10.5px system-ui, -apple-system, sans-serif";
+    const w1 = ctx.measureText(hudLine1).width;
+    ctx.font = "600 10px system-ui, -apple-system, sans-serif";
+    const w2 = ctx.measureText(hudLine2).width;
+    const hudW = Math.min(width - 20, Math.max(w1, w2) + 22);
+    ctx.fillStyle = "rgba(14, 21, 10, 0.82)";
+    ctx.strokeStyle = autoScoreRef.current ? "rgba(205, 234, 95, 0.85)" : "rgba(255, 255, 255, 0.35)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(10, 10, hudW, 36, 9);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = "800 10.5px system-ui, -apple-system, sans-serif";
+    ctx.fillStyle = autoScoreRef.current ? "#cdea5f" : "#ffffff";
+    ctx.fillText(hudLine1, 18, 24);
+
+    ctx.font = "600 10px system-ui, -apple-system, sans-serif";
+    ctx.fillStyle = "rgba(244, 249, 226, 0.9)";
+    ctx.fillText(hudLine2, 18, 38);
+
+    // Latest IN / OUT Hawk-Eye Call Badge (top-right)
+    const callText = lastCallBadgeRef.current;
+    if (callText) {
+      const isOut = callText.startsWith("OUT");
+      ctx.font = "900 11px system-ui, -apple-system, sans-serif";
+      const cw = ctx.measureText(callText).width + 18;
+      const cx = Math.max(10 + hudW + 6, width - cw - 10);
+      if (cx + cw <= width - 4) {
+        ctx.fillStyle = isOut ? "#ff2d78" : "#cdea5f";
+        ctx.beginPath();
+        ctx.roundRect(cx, 10, cw, 24, 999);
+        ctx.fill();
+        ctx.fillStyle = isOut ? "#ffffff" : "#142009";
+        ctx.fillText(callText, cx + 9, 26);
+      }
+    }
+    ctx.restore();
+  }
+
+  function resolveActiveFrameSource(): VisionFrameSource | undefined {
+    if (isMjpegRef.current) {
+      const img = mjpegImgRef.current;
+      if (!img || !img.complete || img.naturalWidth === 0 || img.naturalHeight === 0) {
+        return undefined;
+      }
+      if (!mjpegBufferCanvasRef.current) {
+        mjpegBufferCanvasRef.current = document.createElement("canvas");
+      }
+      const buf = mjpegBufferCanvasRef.current;
+      const targetW = Math.min(640, img.naturalWidth);
+      const targetH = Math.max(1, Math.round((img.naturalHeight / img.naturalWidth) * targetW));
+      if (buf.width !== targetW || buf.height !== targetH) {
+        buf.width = targetW;
+        buf.height = targetH;
+      }
+      const bctx = buf.getContext("2d");
+      if (!bctx) return undefined;
+      try {
+        bctx.drawImage(img, 0, 0, targetW, targetH);
+        return buf;
+      } catch {
+        return undefined;
+      }
+    }
+
+    const video = videoRef.current;
+    if (!video || video.readyState < 2 || video.paused || video.videoWidth === 0) {
+      return undefined;
+    }
+    return video;
   }
 
   // Main detection loop
@@ -504,20 +732,30 @@ export function AiCameraPanel({
       if (now - lastProcessRef.current < TARGET_INTERVAL_MS) return;
       lastProcessRef.current = now;
 
-      const video = videoRef.current;
-      if (!video || video.readyState < 2 || video.paused) {
+      const frameSource = resolveActiveFrameSource();
+      if (!frameSource) {
         drawOverlay([], []);
         return;
       }
 
       let persons: Array<{ x: number; y: number; w: number; h: number }> = [];
-      let detectedBalls: Array<{ x: number; y: number; w: number; h: number; cx: number; cy: number; confidence: number }> = [];
+      let detectedBalls: Array<{
+        x: number;
+        y: number;
+        w: number;
+        h: number;
+        cx: number;
+        cy: number;
+        confidence: number;
+      }> = [];
+      let taintedFrame = false;
 
       if (modelReadyRef.current) {
         try {
-          const result = detectFrame(video, now);
+          const result = detectFrame(frameSource, now);
           persons = result.persons;
           detectedBalls = result.balls;
+          if (result.tainted) taintedFrame = true;
         } catch {
           // Fall back cleanly
         }
@@ -527,25 +765,56 @@ export function AiCameraPanel({
       if (detectedBalls.length > 0) {
         chosenBall = { x: detectedBalls[0].cx, y: detectedBalls[0].cy, confidence: detectedBalls[0].confidence };
       } else {
-        chosenBall = colorFinderRef.current.find(video);
+        chosenBall = colorFinderRef.current.find(frameSource);
+        if (colorFinderRef.current.isTainted) taintedFrame = true;
         if (chosenBall) {
-          detectedBalls = [{
-            x: chosenBall.x - 0.015,
-            y: chosenBall.y - 0.015,
-            w: 0.03,
-            h: 0.03,
-            cx: chosenBall.x,
-            cy: chosenBall.y,
-            confidence: chosenBall.confidence
-          }];
+          detectedBalls = [
+            {
+              x: chosenBall.x - 0.015,
+              y: chosenBall.y - 0.015,
+              w: 0.03,
+              h: 0.03,
+              cx: chosenBall.x,
+              cy: chosenBall.y,
+              confidence: chosenBall.confidence
+            }
+          ];
         }
       }
+
+      if (taintedFrame && modeRef.current === "stream") {
+        setCorsNotice(
+          "Live stream is playing. Enable Access-Control-Allow-Origin on the camera stream for automatic AI ball detection."
+        );
+      }
+
+      const homography = solveCourtHomography(cornersRef.current, doublesRef.current);
 
       if (chosenBall) {
         lastSeenBallRef.current = now;
         trailRef.current.push({ x: chosenBall.x, y: chosenBall.y });
         if (trailRef.current.length > MAX_TRAIL) trailRef.current.shift();
         setPhase((current) => (current === "ball-lost" ? "tracking" : current));
+
+        if (homography) {
+          const courtPt = imageToCourt(homography, chosenBall);
+          if (courtPt) {
+            const prev = prevCourtPosRef.current;
+            if (prev && now > prev.t) {
+              const dtSec = (now - prev.t) / 1000;
+              const distM = Math.hypot(courtPt.x - prev.x, courtPt.y - prev.y);
+              const kmh = Math.round((distM / dtSec) * 3.6);
+              if (kmh >= 18 && kmh <= 235) {
+                const smoothed = liveSpeedKmhRef.current
+                  ? Math.round(liveSpeedKmhRef.current * 0.65 + kmh * 0.35)
+                  : kmh;
+                liveSpeedKmhRef.current = smoothed;
+                setLiveSpeedKmh(smoothed);
+              }
+            }
+            prevCourtPosRef.current = { x: courtPt.x, y: courtPt.y, t: now };
+          }
+        }
       } else if (lastSeenBallRef.current > 0 && now - lastSeenBallRef.current > 1800) {
         setPhase((current) => (current === "tracking" ? "ball-lost" : current));
       }
@@ -553,20 +822,29 @@ export function AiCameraPanel({
       setPersonCount(persons.length);
       setBallCount(chosenBall ? 1 : 0);
 
-      const homography = solveCourtHomography(cornersRef.current, doublesRef.current);
       if (homography) {
         const events = engineRef.current.update({ t: now, ball: chosenBall }, homography);
         for (const event of events) {
           if (event.type === "rallyStart") {
+            liveShotCountRef.current = 1;
+            setLiveShotCount(1);
             startRecordingFromVideo();
           } else if (event.type === "bounce") {
             const next = [...recentBouncesRef.current.slice(-7), event.bounce];
             recentBouncesRef.current = next;
             setRecentBounces(next);
-            setLastCallBadge(event.bounce.call.isIn ? `IN · ${event.bounce.call.marginCm}cm` : `OUT · ${event.bounce.call.marginCm}cm`);
+            liveShotCountRef.current = Math.max(1, liveShotCountRef.current + 1);
+            setLiveShotCount(liveShotCountRef.current);
+            const badge = event.bounce.call.isIn
+              ? `IN · ${event.bounce.call.marginCm}cm`
+              : `OUT · ${event.bounce.call.marginCm}cm`;
+            lastCallBadgeRef.current = badge;
+            setLastCallBadge(badge);
           } else if (event.type === "outCall") {
             if (voiceCallsRef.current) speakLine("Out!");
           } else if (event.type === "rallyEnd") {
+            liveShotCountRef.current = event.shotCount;
+            setLiveShotCount(event.shotCount);
             const bounceMeta: ClipBounceMeta[] = event.bounces.map((b) => ({
               courtX: b.courtPoint.x,
               courtY: b.courtPoint.y,
@@ -635,11 +913,11 @@ export function AiCameraPanel({
         if (!active) return;
         modelReadyRef.current = true;
         setPhase((current) => (current === "loading-model" ? "tracking" : current));
-        setStatusNote((prev) => (prev.includes("Loading") ? "Model ready — tracking live" : prev));
+        setStatusNote((prev) => (prev.includes("Loading") ? "Model ready — AI Live Score active" : prev));
       })
       .catch(() => {
         if (!active) return;
-        setStatusNote("Using fast HSV+motion ball tracker");
+        setStatusNote("Fast HSV+motion ball tracker active");
         setPhase((current) => (current === "loading-model" ? "tracking" : current));
       });
     return () => {
@@ -647,26 +925,29 @@ export function AiCameraPanel({
     };
   }, []);
 
-  // Start rear camera stream
+  // Start device camera stream when mode === "camera"
   useEffect(() => {
     if (mode !== "camera") return;
     let active = true;
 
     async function startCamera() {
+      setIsMjpegStream(false);
+      setFileError("");
+      setCorsNotice("");
       setPhase("requesting");
       setStatusNote("Requesting camera access…");
       if (!navigator.mediaDevices?.getUserMedia) {
         setPhase("denied");
-        setStatusNote("Camera access is required. Use https or localhost and allow camera.");
+        setStatusNote("Camera unavailable — switch to Live Feed URL or Video File.");
         return;
       }
       try {
+        const videoConstraints: MediaTrackConstraints = selectedDeviceId
+          ? { deviceId: { exact: selectedDeviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+          : { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } };
+
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: "environment" },
-            width: { ideal: 1280 },
-            height: { ideal: 720 }
-          },
+          video: videoConstraints,
           audio: false
         });
         if (!active) {
@@ -675,25 +956,41 @@ export function AiCameraPanel({
         }
         streamRef.current = stream;
         if (videoRef.current) {
+          videoRef.current.removeAttribute("crossorigin");
+          videoRef.current.src = "";
           videoRef.current.srcObject = stream;
           videoRef.current.play().catch(() => undefined);
         }
+
+        if (navigator.mediaDevices.enumerateDevices) {
+          const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+          if (active) {
+            const cams = devices
+              .filter((d) => d.kind === "videoinput")
+              .map((d, i) => ({
+                deviceId: d.deviceId,
+                label: d.label || `Camera ${i + 1}`
+              }));
+            setCameraDevices(cams);
+          }
+        }
+
         setPhase(modelReadyRef.current ? "tracking" : "loading-model");
-        setStatusNote(modelReadyRef.current ? "Tracking live" : "Loading AI vision model…");
+        setStatusNote(modelReadyRef.current ? "Tracking live · AI Live Score ready" : "Loading AI vision model…");
       } catch {
         if (!active) return;
         setPhase("denied");
-        setStatusNote("Camera access is required. Use https or localhost and allow camera.");
+        setStatusNote("Camera blocked — allow camera or connect a Live Feed URL.");
       }
     }
 
-    startCamera();
+    void startCamera();
     return () => {
       active = false;
       void stopMediaRecorder(false);
       stopCameraStream();
     };
-  }, [mode]);
+  }, [mode, selectedDeviceId]);
 
   useEffect(() => {
     return () => {
@@ -703,6 +1000,124 @@ export function AiCameraPanel({
     };
   }, []);
 
+  async function connectLiveFeedUrl(rawUrl: string) {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) {
+      setFileError("Enter an HLS (.m3u8), HTTP video (.mp4/.webm), or IP camera MJPEG URL.");
+      return;
+    }
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(trimmed);
+      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+        setFileError("Live Feed URL must start with https:// or http://");
+        return;
+      }
+    } catch {
+      setFileError("Enter a valid URL (e.g. https://.../live.m3u8 or http://192.168.1.20:8080/video).");
+      return;
+    }
+
+    setFileError("");
+    void stopMediaRecorder(false);
+    stopCameraStream();
+    resetTrackingState();
+
+    setMode("stream");
+    setActiveStreamUrl(trimmed);
+    setPhase("connecting-stream");
+    setStatusNote(`Connecting live feed (${parsedUrl.hostname})…`);
+
+    if (looksLikeMjpegUrl(trimmed)) {
+      setIsMjpegStream(true);
+      return;
+    }
+
+    setIsMjpegStream(false);
+
+    // Wait a tick for video element to settle out of camera/mjpeg mode
+    window.setTimeout(async () => {
+      const video = videoRef.current;
+      if (!video) return;
+      video.srcObject = null;
+      video.crossOrigin = "anonymous";
+
+      if (looksLikeHlsUrl(trimmed)) {
+        try {
+          const HlsModule = await import("hls.js");
+          const Hls = HlsModule.default;
+          if (Hls && Hls.isSupported()) {
+            const hls = new Hls({
+              enableWorker: true,
+              lowLatencyMode: true,
+              xhrSetup: (xhr) => {
+                xhr.withCredentials = false;
+              }
+            });
+            hlsRef.current = hls;
+            hls.loadSource(trimmed);
+            hls.attachMedia(video);
+            hls.on(Hls.Events.MANIFEST_PARSED, () => {
+              setPhase("streaming");
+              setStatusNote(`Live HLS feed connected (${parsedUrl.hostname})`);
+              video.play().catch(() => {
+                setStatusNote("Live HLS ready — press Play on the video if paused.");
+              });
+            });
+            hls.on(Hls.Events.ERROR, (_evt, data) => {
+              if (data?.fatal) {
+                destroyHls();
+                setPhase("error");
+                setFileError("Could not load HLS stream. Check the .m3u8 URL and CORS headers.");
+              }
+            });
+            return;
+          }
+        } catch {
+          // Fall through to native video playback (e.g. Safari native HLS)
+        }
+      }
+
+      // Direct HTTP video or native Safari HLS
+      let retriedWithoutCors = false;
+      const onLoaded = () => {
+        video.removeEventListener("loadeddata", onLoaded);
+        video.removeEventListener("error", onError);
+        setPhase("streaming");
+        setStatusNote(`Live feed connected (${parsedUrl.hostname})`);
+        video.play().catch(() => {
+          setStatusNote("Feed connected — press Play on the video to start.");
+        });
+      };
+      const onError = () => {
+        if (!retriedWithoutCors) {
+          retriedWithoutCors = true;
+          video.removeAttribute("crossorigin");
+          setCorsNotice(
+            "Connected in compatibility mode (no CORS header on stream). Video plays live; enable CORS on stream source for AI ball detection."
+          );
+          video.src = trimmed;
+          video.load();
+          return;
+        }
+        video.removeEventListener("loadeddata", onLoaded);
+        video.removeEventListener("error", onError);
+        // Try MJPEG image fallback in case it is an IP camera stream without .mjpg extension
+        setIsMjpegStream(true);
+      };
+
+      video.addEventListener("loadeddata", onLoaded);
+      video.addEventListener("error", onError);
+      video.src = trimmed;
+      video.load();
+    }, 30);
+  }
+
+  function handleStreamFormSubmit(event: FormEvent) {
+    event.preventDefault();
+    void connectLiveFeedUrl(streamUrlInput);
+  }
+
   function updateCornerFromPointer(index: number, event: ReactPointerEvent<HTMLElement>) {
     const stage = stageRef.current;
     if (!stage) return;
@@ -710,7 +1125,7 @@ export function AiCameraPanel({
     const nx = Math.max(0.06, Math.min(0.94, (event.clientX - rect.left) / rect.width));
     const ny = Math.max(0.06, Math.min(0.92, (event.clientY - rect.top) / rect.height));
     setCorners((prev) => {
-      const next = prev.map((p) => ({ ...p })) as AiSettingsV2["corners"];
+      const next = prev.map((p) => ({ ...p })) as AiSettingsV3["corners"];
       next[index] = { x: nx, y: ny };
       return next;
     });
@@ -722,13 +1137,8 @@ export function AiCameraPanel({
     setFileError("");
     void stopMediaRecorder(false);
     stopCameraStream();
-    engineRef.current.reset();
-    colorFinderRef.current.reset();
-    trailRef.current = [];
-    recentBouncesRef.current = [];
-    setRecentBounces([]);
-    setOutcome(undefined);
-    setPendingClip(undefined);
+    resetTrackingState();
+    setIsMjpegStream(false);
 
     const url = URL.createObjectURL(file);
     fileUrlRef.current = url;
@@ -738,6 +1148,7 @@ export function AiCameraPanel({
 
     window.setTimeout(() => {
       if (videoRef.current) {
+        videoRef.current.removeAttribute("crossorigin");
         videoRef.current.srcObject = null;
         videoRef.current.src = url;
         videoRef.current.play().catch(() => {
@@ -782,38 +1193,139 @@ export function AiCameraPanel({
     trailRef.current = [];
   }
 
+  function switchToCamera() {
+    setFileError("");
+    void stopMediaRecorder(false);
+    stopCameraStream();
+    resetTrackingState();
+    setIsMjpegStream(false);
+    setMode("camera");
+  }
+
+  function switchToStreamTab() {
+    setFileError("");
+    void stopMediaRecorder(false);
+    stopCameraStream();
+    resetTrackingState();
+    setIsMjpegStream(false);
+    setMode("stream");
+    if (streamUrlInput.trim()) {
+      void connectLiveFeedUrl(streamUrlInput);
+    } else {
+      setPhase("connecting-stream");
+      setStatusNote("Paste an HLS (.m3u8), HTTP video, or IP camera MJPEG URL below.");
+    }
+  }
+
   const badgeText =
     phase === "tracking"
       ? "Tracking"
-      : phase === "ball-lost"
-        ? "Ball lost"
-        : phase === "loading-model"
-          ? "Loading model"
-          : phase === "denied"
-            ? "Camera blocked"
-            : phase === "ready-file"
-              ? "Video mode"
-              : "Requesting";
+      : phase === "streaming"
+        ? "Live Feed"
+        : phase === "connecting-stream"
+          ? "Feed Ready"
+          : phase === "ball-lost"
+            ? "Ball lost"
+            : phase === "loading-model"
+              ? "Loading AI"
+              : phase === "denied"
+                ? "No Camera"
+                : phase === "ready-file"
+                  ? "Video File"
+                  : phase === "error"
+                    ? "Feed Error"
+                    : "Starting";
 
   return (
-    <article className="ai-camera-panel" aria-label="AI Camera Tracking">
+    <article className="ai-camera-panel" aria-label="AI Camera Tracking and Live Score">
       <header className="ai-camera-header">
         <div className="ai-camera-title">
           <Video size={18} />
-          <strong>AI Camera</strong>
+          <strong>AI Vision & Live Score</strong>
           <span className={`ai-camera-badge is-${phase}`}>
-            {phase === "loading-model" && <Loader2 size={12} className="ai-spin" />}
+            {(phase === "loading-model" || (phase === "connecting-stream" && activeStreamUrl)) && (
+              <Loader2 size={12} className="ai-spin" />
+            )}
             {badgeText}
           </span>
           <span className={`ai-calib-pill ${quadIsValid ? "is-locked" : "is-invalid"}`}>
             {quadIsValid ? (isLocked ? "Court Locked" : "Court Aligned") : "Align Box"}
           </span>
-          {isRecording && <span className="ai-rec-dot" title="Recording point clip">REC</span>}
+          {autoScore && <span className="ai-live-score-chip">AI Score ON</span>}
+          {isRecording && (
+            <span className="ai-rec-dot" title="Recording point clip">
+              REC
+            </span>
+          )}
         </div>
         <button className="ai-camera-close" type="button" onClick={onClose} aria-label="Close AI Camera">
           <X size={18} />
         </button>
       </header>
+
+      <div className="ai-source-bar" role="tablist" aria-label="Video Feed Source">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "camera"}
+          className={mode === "camera" ? "ai-source-tab active" : "ai-source-tab"}
+          onClick={switchToCamera}
+        >
+          <Camera size={14} /> Camera
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "stream"}
+          className={mode === "stream" ? "ai-source-tab active" : "ai-source-tab"}
+          onClick={switchToStreamTab}
+        >
+          <Radio size={14} /> Live Feed URL
+        </button>
+        <label className={mode === "file" ? "ai-source-tab active" : "ai-source-tab"}>
+          <Film size={14} /> Video File
+          <input type="file" accept="video/*" onChange={handleVideoFile} hidden />
+        </label>
+      </div>
+
+      {mode === "camera" && cameraDevices.length > 1 && (
+        <div className="ai-device-row">
+          <label htmlFor="ai-camera-device-select">Lens / Camera:</label>
+          <select
+            id="ai-camera-device-select"
+            value={selectedDeviceId}
+            onChange={(e) => setSelectedDeviceId(e.target.value)}
+          >
+            <option value="">Auto (Rear Court Camera)</option>
+            {cameraDevices.map((cam) => (
+              <option key={cam.deviceId} value={cam.deviceId}>
+                {cam.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {mode === "stream" && (
+        <form className="ai-stream-form" onSubmit={handleStreamFormSubmit}>
+          <div className="ai-stream-input-row">
+            <Link2 size={15} className="ai-stream-icon" />
+            <input
+              type="url"
+              aria-label="Live stream feed URL"
+              placeholder="https://.../court.m3u8 or http://192.168.1.20:8080/video"
+              value={streamUrlInput}
+              onChange={(e) => setStreamUrlInput(e.target.value)}
+            />
+            <button type="submit" className="hero-action compact ai-stream-connect-btn">
+              Connect Feed
+            </button>
+          </div>
+          <small className="ai-stream-hint">
+            Supports HLS (<code>.m3u8</code>), HTTP streams (<code>.mp4</code>/<code>.webm</code>), and IP camera MJPEG feeds.
+          </small>
+        </form>
+      )}
 
       <div
         ref={stageRef}
@@ -824,14 +1336,41 @@ export function AiCameraPanel({
         onPointerUp={() => setDraggingCorner(null)}
         onPointerCancel={() => setDraggingCorner(null)}
       >
-        <video
-          ref={videoRef}
-          playsInline
-          muted
-          autoPlay
-          controls={mode === "file"}
-          className="ai-camera-video"
-        />
+        {isMjpegStream && activeStreamUrl ? (
+          <img
+            ref={mjpegImgRef}
+            src={activeStreamUrl}
+            crossOrigin="anonymous"
+            alt="Live IP Camera Stream"
+            className="ai-camera-video"
+            onLoad={() => {
+              setPhase("streaming");
+              setStatusNote("Live MJPEG camera feed connected");
+            }}
+            onError={(e) => {
+              const img = e.currentTarget;
+              if (img.crossOrigin) {
+                img.removeAttribute("crossorigin");
+                img.src = activeStreamUrl;
+                setCorsNotice(
+                  "MJPEG stream connected without CORS header. Enable CORS on your IP camera app for AI pixel tracking."
+                );
+                return;
+              }
+              setPhase("error");
+              setFileError("Unable to load stream URL. Verify the camera URL is reachable from this browser.");
+            }}
+          />
+        ) : (
+          <video
+            ref={videoRef}
+            playsInline
+            muted
+            autoPlay
+            controls={mode === "file" || mode === "stream"}
+            className="ai-camera-video"
+          />
+        )}
         <canvas ref={canvasRef} className="ai-camera-overlay" />
 
         {!isLocked &&
@@ -852,10 +1391,13 @@ export function AiCameraPanel({
             </button>
           ))}
 
-        {phase === "denied" && (
+        {phase === "denied" && mode === "camera" && (
           <div className="ai-camera-denied">
-            <Video size={26} />
-            <p>Camera access is required. Use https or localhost and allow camera.</p>
+            <Video size={24} />
+            <p>Camera permission blocked. Allow camera access or switch to Live Feed URL / Video File above.</p>
+            <button type="button" className="hero-action compact" onClick={switchToStreamTab}>
+              <Radio size={14} /> Use Live Feed URL
+            </button>
           </div>
         )}
       </div>
@@ -864,7 +1406,7 @@ export function AiCameraPanel({
         <div className={`ai-suggestion-banner ${outcome.autoScored ? "is-auto" : ""}`} role="status">
           <div className="ai-suggestion-head">
             <span className="ai-suggestion-pill">
-              <Sparkles size={12} /> {outcome.autoScored ? "Auto-Scored" : "Suggestion"}
+              <Sparkles size={12} /> {outcome.autoScored ? "AI Live Scored" : "AI Suggestion"}
             </span>
             <p>
               {outcome.autoScored ? "Point awarded to" : "AI suggests: point to"}{" "}
@@ -927,11 +1469,23 @@ export function AiCameraPanel({
         <div className="ai-camera-controls">
           <div className="ai-camera-meta">
             <span>{statusNote}</span>
-            <span>Players: {personCount} · Ball: {ballCount ? "Locked" : "Searching"}</span>
+            <span>
+              Players: {personCount} · Ball: {ballCount ? "Locked" : "Scanning"}
+              {liveSpeedKmh > 0 ? ` · ${liveSpeedKmh} km/h` : ""}
+            </span>
           </div>
           {fileError && <p className="ai-camera-error">{fileError}</p>}
+          {corsNotice && !fileError && <p className="ai-camera-cors-note">{corsNotice}</p>}
 
           <div className="ai-camera-buttons">
+            <button
+              className={`ghost-button ${autoScore ? "ai-btn-active" : ""}`}
+              type="button"
+              onClick={() => setAutoScore((prev) => !prev)}
+            >
+              <Sparkles size={15} /> AI Live Score: {autoScore ? "ON" : "OFF"}
+            </button>
+
             <button
               className={`ghost-button ${isLocked ? "ai-btn-active" : ""}`}
               type="button"
@@ -946,7 +1500,7 @@ export function AiCameraPanel({
               className="ghost-button"
               type="button"
               onClick={() => {
-                setCorners([...DEFAULT_COURT_CORNERS.map((p) => ({ ...p }))] as AiSettingsV2["corners"]);
+                setCorners([...DEFAULT_COURT_CORNERS.map((p) => ({ ...p }))] as AiSettingsV3["corners"]);
                 setIsLocked(false);
               }}
             >
@@ -958,7 +1512,7 @@ export function AiCameraPanel({
               type="button"
               onClick={() => setFarSidePlayer((prev) => (prev === 0 ? 1 : 0))}
             >
-              <ArrowLeftRight size={15} /> Swap Near/Far
+              <ArrowLeftRight size={15} /> Swap Sides
             </button>
 
             <button
@@ -970,14 +1524,6 @@ export function AiCameraPanel({
             </button>
 
             <button
-              className={`ghost-button ${autoScore ? "ai-btn-active" : ""}`}
-              type="button"
-              onClick={() => setAutoScore((prev) => !prev)}
-            >
-              Auto-Score: {autoScore ? "ON" : "OFF"}
-            </button>
-
-            <button
               className={`ghost-button ${voiceCalls ? "ai-btn-active" : ""}`}
               type="button"
               onClick={() => setVoiceCalls((prev) => !prev)}
@@ -985,27 +1531,6 @@ export function AiCameraPanel({
               {voiceCalls ? <Volume2 size={15} /> : <VolumeX size={15} />}
               Voice Calls
             </button>
-
-            <label className="ghost-button ai-file-button">
-              <Film size={15} /> Analyze a video file
-              <input type="file" accept="video/*" onChange={handleVideoFile} hidden />
-            </label>
-
-            {mode === "file" && (
-              <button
-                className="ghost-button"
-                type="button"
-                onClick={() => {
-                  stopCameraStream();
-                  engineRef.current.reset();
-                  colorFinderRef.current.reset();
-                  trailRef.current = [];
-                  setMode("camera");
-                }}
-              >
-                <Video size={15} /> Use camera
-              </button>
-            )}
           </div>
         </div>
 

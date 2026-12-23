@@ -2,10 +2,64 @@ import { defineConfig } from "vitest/config";
 import { loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
-function coachChatProxyPlugin(): Plugin {
+function acetrackDevApiPlugin(): Plugin {
+  const liveBroadcastStore = new Map<string, { data: Record<string, unknown>; savedAt: number }>();
+
   return {
-    name: "acetrack-coach-chat-proxy",
+    name: "acetrack-dev-api",
     configureServer(server) {
+      server.middlewares.use("/api/live-broadcast", (req, res) => {
+        res.setHeader("Cache-Control", "no-store, max-age=0");
+        res.setHeader("Content-Type", "application/json");
+
+        if (req.method === "GET") {
+          const url = new URL(req.url || "/", "http://127.0.0.1:5173");
+          const id = url.searchParams.get("id")?.trim() || "";
+          if (!id) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ error: "Missing broadcast id" }));
+            return;
+          }
+          const entry = liveBroadcastStore.get(id);
+          res.statusCode = 200;
+          res.end(JSON.stringify({ broadcast: entry ? entry.data : null }));
+          return;
+        }
+
+        if (req.method === "POST") {
+          let body = "";
+          req.on("data", (chunk) => {
+            body += chunk;
+            if (body.length > 128_000) req.destroy();
+          });
+          req.on("end", () => {
+            try {
+              const payload = JSON.parse(body || "{}") as Record<string, unknown>;
+              const id = typeof payload.id === "string" ? payload.id.trim() : "";
+              if (!id) {
+                res.statusCode = 400;
+                res.end(JSON.stringify({ error: "Invalid broadcast payload" }));
+                return;
+              }
+              liveBroadcastStore.set(id, { data: payload, savedAt: Date.now() });
+              if (liveBroadcastStore.size > 250) {
+                const oldest = liveBroadcastStore.keys().next().value;
+                if (oldest) liveBroadcastStore.delete(oldest);
+              }
+              res.statusCode = 200;
+              res.end(JSON.stringify({ ok: true, id }));
+            } catch {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: "Malformed JSON" }));
+            }
+          });
+          return;
+        }
+
+        res.statusCode = 405;
+        res.end(JSON.stringify({ error: "Method not allowed" }));
+      });
+
       server.middlewares.use("/api/coach-chat", (req, res) => {
         if (req.method !== "POST") {
           res.statusCode = 405;
@@ -104,7 +158,7 @@ function coachChatProxyPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), coachChatProxyPlugin()],
+  plugins: [react(), acetrackDevApiPlugin()],
   test: {
     environment: "jsdom",
     globals: true,

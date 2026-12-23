@@ -15,6 +15,9 @@ export async function saveMatchRecords(records: MatchRecord[]) {
   const db = await getFirebaseDb();
   const cleanRecords = records.map((record) => stripUndefined(record) as MatchRecord);
 
+  // Always save locally first so matches are never lost offline or if cloud sync fails
+  saveLocalMatches(cleanRecords);
+
   if (db) {
     try {
       const { doc, writeBatch } = await import("firebase/firestore");
@@ -25,13 +28,11 @@ export async function saveMatchRecords(records: MatchRecord[]) {
       await batch.commit();
       return { mode: "firebase" as const, savedUserIds: cleanRecords.map((record) => record.userId) };
     } catch (error) {
-      console.warn("Firebase match save failed.", error);
-      const detail = error instanceof Error ? error.message : String(error ?? "");
-      throw new Error(detail ? `Firebase match save failed: ${detail}` : "Firebase match save failed.");
+      console.warn("Firebase match save unavailable; saved locally instead.", error);
+      return { mode: "local" as const, savedUserIds: cleanRecords.map((record) => record.userId) };
     }
   }
 
-  saveLocalMatches(cleanRecords);
   return { mode: "local" as const, savedUserIds: cleanRecords.map((record) => record.userId) };
 }
 
