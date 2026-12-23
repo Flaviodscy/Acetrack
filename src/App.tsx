@@ -2224,9 +2224,15 @@ function LiveMatchScreen({
           matchId={currentMatchId}
           playerNames={playerNames}
           scoreLabel={getLiveScoreSummary(match)}
+          voiceEnabled={options.voiceEnabled}
           onClipSaved={onAiClipSaved}
           onClose={onToggleAiCamera}
           onConfirmPoint={onAiConfirmPoint}
+          onOverrideLastPoint={(player) => {
+            onUndo();
+            onAiConfirmPoint(player);
+          }}
+          onUndoPoint={onUndo}
         />
       )}
       <LiveStatsCard

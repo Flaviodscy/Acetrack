@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Download, Share2, Trash2, Video } from "lucide-react";
+import { Download, Play, Share2, Trash2, Video, X } from "lucide-react";
 import { deleteClip, getClipBlob, listClips, type ClipMeta } from "../lib/clipStore";
 
 type ClipEntry = {
@@ -13,6 +13,17 @@ function formatDuration(ms: number): string {
   return `${sec}s`;
 }
 
+function formatReasonBadge(reason?: string): string {
+  if (!reason) return "";
+  switch (reason) {
+    case "out_bounce": return "Out";
+    case "double_bounce": return "Double bounce";
+    case "net_hit": return "Net";
+    case "ball_lost": return "Rally";
+    default: return reason;
+  }
+}
+
 export function CameraClipsSection({
   clipsVersion,
   onAction
@@ -22,6 +33,7 @@ export function CameraClipsSection({
 }) {
   const [entries, setEntries] = useState<ClipEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [reelIndex, setReelIndex] = useState<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -82,7 +94,6 @@ export function CameraClipsSection({
         });
         return;
       } catch {
-        // User cancelled or share failed; fall through
         return;
       }
     }
@@ -102,11 +113,24 @@ export function CameraClipsSection({
     }
   }
 
+  const activeReelEntry = reelIndex !== null ? entries[reelIndex] : undefined;
+
   return (
     <section className="camera-clips-section">
       <div className="section-row">
-        <h2>Camera clips</h2>
-        {entries.length > 0 && <span className="badge">{entries.length}</span>}
+        <div className="camera-clips-title-group">
+          <h2>Camera clips</h2>
+          {entries.length > 0 && <span className="badge">{entries.length}</span>}
+        </div>
+        {entries.length > 0 && (
+          <button
+            type="button"
+            className="hero-action compact reel-launch-btn"
+            onClick={() => setReelIndex(0)}
+          >
+            <Play size={15} /> Play Highlight Reel
+          </button>
+        )}
       </div>
 
       {loading ? (
@@ -119,27 +143,44 @@ export function CameraClipsSection({
         </div>
       ) : (
         <div className="camera-clips-grid">
-          {entries.map((entry) => {
+          {entries.map((entry, idx) => {
             const winner = entry.meta.players[entry.meta.winnerIndex];
             const dateLabel = new Date(entry.meta.createdAt).toLocaleDateString(undefined, {
               month: "short",
               day: "numeric"
             });
+            const reasonBadge = formatReasonBadge(entry.meta.endReason);
             return (
               <article className="camera-clip-card" key={entry.meta.id}>
-                <video
-                  controls
-                  playsInline
-                  preload="metadata"
-                  src={entry.url}
-                  className="camera-clip-video"
-                />
+                <div className="camera-clip-stage">
+                  <video
+                    controls
+                    playsInline
+                    preload="metadata"
+                    src={entry.url}
+                    className="camera-clip-video"
+                  />
+                  {/* TV-style broadcast scorebug overlay */}
+                  <div className="tv-scorebug" aria-hidden="true">
+                    <span className="tv-scorebug-main">
+                      {entry.meta.players[0]} vs {entry.meta.players[1]} · {entry.meta.scoreLabel}
+                    </span>
+                    <span className="tv-scorebug-sub">
+                      {winner}
+                      {entry.meta.shotCount ? ` · ${entry.meta.shotCount} shots` : ""}
+                      {reasonBadge ? ` · ${reasonBadge}` : ""}
+                    </span>
+                  </div>
+                </div>
                 <div className="camera-clip-body">
                   <strong>{winner} won the point</strong>
                   <p>
                     {entry.meta.scoreLabel} · {dateLabel} · {formatDuration(entry.meta.durationMs)}
                   </p>
                   <div className="camera-clip-actions">
+                    <button className="ghost-button" type="button" onClick={() => setReelIndex(idx)}>
+                      <Play size={15} /> Reel
+                    </button>
                     <button className="ghost-button" type="button" onClick={() => shareEntry(entry)}>
                       <Share2 size={15} /> Share
                     </button>
@@ -159,6 +200,74 @@ export function CameraClipsSection({
               </article>
             );
           })}
+        </div>
+      )}
+
+      {activeReelEntry && reelIndex !== null && (
+        <div className="highlight-reel-overlay" role="dialog" aria-label="Dead-Time Trimmed Highlight Reel">
+          <div className="highlight-reel-dialog">
+            <header className="highlight-reel-header">
+              <div>
+                <strong>Highlight Reel (Dead-Time Trimmed)</strong>
+                <span>Point {reelIndex + 1} of {entries.length}</span>
+              </div>
+              <button
+                type="button"
+                className="ai-camera-close"
+                aria-label="Close Highlight Reel"
+                onClick={() => setReelIndex(null)}
+              >
+                <X size={18} />
+              </button>
+            </header>
+
+            <div className="camera-clip-stage reel-stage">
+              <video
+                key={activeReelEntry.meta.id}
+                src={activeReelEntry.url}
+                controls
+                autoPlay
+                playsInline
+                className="camera-clip-video"
+                onEnded={() => {
+                  if (reelIndex + 1 < entries.length) {
+                    setReelIndex(reelIndex + 1);
+                  } else {
+                    setReelIndex(null);
+                  }
+                }}
+              />
+              <div className="tv-scorebug reel-scorebug">
+                <span className="tv-scorebug-main">
+                  {activeReelEntry.meta.players[0]} vs {activeReelEntry.meta.players[1]} · {activeReelEntry.meta.scoreLabel}
+                </span>
+                <span className="tv-scorebug-sub">
+                  {activeReelEntry.meta.players[activeReelEntry.meta.winnerIndex]} won
+                  {activeReelEntry.meta.shotCount ? ` · ${activeReelEntry.meta.shotCount} shots` : ""}
+                  {formatReasonBadge(activeReelEntry.meta.endReason) ? ` · ${formatReasonBadge(activeReelEntry.meta.endReason)}` : ""}
+                </span>
+              </div>
+            </div>
+
+            <div className="highlight-reel-nav">
+              <button
+                type="button"
+                className="ghost-button"
+                disabled={reelIndex === 0}
+                onClick={() => setReelIndex((i) => (i !== null && i > 0 ? i - 1 : 0))}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="hero-action compact"
+                disabled={reelIndex + 1 >= entries.length}
+                onClick={() => setReelIndex((i) => (i !== null && i + 1 < entries.length ? i + 1 : i))}
+              >
+                Next Point
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </section>
