@@ -16544,3 +16544,18 @@ input {
     align-self: stretch !important;
   }
 }
+
+@media (max-width: 420px) {
+  .ladder-card .ladder-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .ladder-card .ladder-steps span {
+    min-width: 0 !important;
+    white-space: normal !important;
+    text-align: center !important;
+  }
+}
