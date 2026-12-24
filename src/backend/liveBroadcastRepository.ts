@@ -51,7 +51,22 @@ export type LiveBroadcast = {
 };
 
 const STORAGE_PREFIX = "acetrack:broadcast:";
+const TOKEN_PREFIX = "acetrack:broadcast-token:";
 const CHANNEL_NAME = "acetrack-live-broadcast";
+
+function getOrCreateWriteToken(id: string): string {
+  if (typeof window === "undefined") return "server-token";
+  try {
+    const key = `${TOKEN_PREFIX}${id}`;
+    const existing = window.localStorage.getItem(key);
+    if (existing) return existing;
+    const next = crypto.randomUUID();
+    window.localStorage.setItem(key, next);
+    return next;
+  } catch {
+    return crypto.randomUUID();
+  }
+}
 
 function stripUndefined(value: unknown): unknown {
   if (Array.isArray(value)) {
@@ -156,10 +171,11 @@ function readLocalBroadcast(id: string): LiveBroadcast | undefined {
 async function postRelayBroadcast(payload: LiveBroadcast): Promise<boolean> {
   if (typeof fetch === "undefined") return false;
   try {
+    const writeToken = getOrCreateWriteToken(payload.id);
     const res = await fetch("/api/live-broadcast", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
+      body: JSON.stringify({ ...payload, writeToken })
     });
     return res.ok;
   } catch {

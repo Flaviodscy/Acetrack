@@ -1,5 +1,7 @@
 const MAX_BROADCASTS = 250;
 const TTL_MS = 24 * 60 * 60 * 1000;
+const RATE_WINDOW_MS = 60 * 1000;
+const RATE_LIMIT_POSTS = 180;
 
 function getStore() {
   if (!globalThis.__acetrackLiveBroadcasts) {
@@ -13,6 +15,29 @@ function getRtcStore() {
     globalThis.__acetrackLiveRtc = new Map();
   }
   return globalThis.__acetrackLiveRtc;
+}
+
+function getRateStore() {
+  if (!globalThis.__acetrackRateLimit) {
+    globalThis.__acetrackRateLimit = new Map();
+  }
+  return globalThis.__acetrackRateLimit;
+}
+
+function checkRateLimit(req) {
+  const ip =
+    (req.headers?.["x-forwarded-for"] || "").toString().split(",")[0].trim() ||
+    req.socket?.remoteAddress ||
+    "unknown";
+  const now = Date.now();
+  const rates = getRateStore();
+  const entry = rates.get(ip);
+  if (!entry || now - entry.windowStart > RATE_WINDOW_MS) {
+    rates.set(ip, { windowStart: now, count: 1 });
+    return true;
+  }
+  entry.count += 1;
+  return entry.count <= RATE_LIMIT_POSTS;
 }
 
 function pruneStore(store, rtcStore) {
@@ -109,6 +134,12 @@ export default async function handler(req, res) {
   }
 
   if (req.method === "POST") {
+    if (!checkRateLimit(req)) {
+      res.statusCode = 429;
+      res.end(JSON.stringify({ error: "Rate limit exceeded" }));
+      return;
+    }
+
     const payload = await readJsonBody(req);
     if (!payload || typeof payload !== "object") {
       res.statusCode = 400;
@@ -147,16 +178,25 @@ export default async function handler(req, res) {
     }
 
     const id = payload.id.trim();
+    const writeToken = typeof payload.writeToken === "string" ? payload.writeToken.trim() : "";
     const existing = store.get(id);
-    const incomingTs = Date.parse(payload.updatedAt || "") || Date.now();
-    const existingTs = existing ? Date.parse(existing.data?.updatedAt || "") || 0 : 0;
 
-    if (!existing || incomingTs >= existingTs) {
-      store.set(id, {
-        data: payload,
-        savedAt: Date.now()
-      });
+    // Enforce broadcast ownership token so spectators/third parties cannot hijack an active broadcast
+    if (existing && existing.writeToken && writeToken !== existing.writeToken) {
+      res.statusCode = 403;
+      res.end(JSON.stringify({ error: "Forbidden: invalid broadcast write token" }));
+      return;
     }
+
+    const cleanBroadcast = { ...payload };
+    delete cleanBroadcast.writeToken;
+    cleanBroadcast.updatedAt = new Date().toISOString();
+
+    store.set(id, {
+      data: cleanBroadcast,
+      writeToken: existing?.writeToken || writeToken || "",
+      savedAt: Date.now()
+    });
 
     res.statusCode = 200;
     res.end(JSON.stringify({ ok: true, id }));

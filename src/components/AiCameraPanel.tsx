@@ -24,6 +24,7 @@ import {
   X
 } from "lucide-react";
 import { ColorMotionBallFinder, detectFrame, loadObjectDetector, type VisionFrameSource } from "../lib/aiVision";
+import { recordAiFeedbackSample } from "../lib/aiFeedbackStore";
 import { saveClip, type ClipBounceMeta, type ClipMeta } from "../lib/clipStore";
 import type { LiveAiTelemetry } from "../backend/liveBroadcastRepository";
 import {
@@ -1217,6 +1218,15 @@ export function AiCameraPanel({
 
   async function confirmSuggestion(player: 0 | 1) {
     if (!outcome) return;
+    recordAiFeedbackSample({
+      matchId,
+      action: player === outcome.suggestedWinner ? "confirm" : "flip",
+      suggestedWinner: outcome.suggestedWinner,
+      actualWinner: player,
+      endReason: outcome.endReason,
+      shotCount: outcome.shotCount,
+      bounces: outcome.bounces
+    });
     onConfirmPoint(player);
     if (voiceCalls) speakLine(`Point ${playerNames[player]}`);
     const clipPromise = pendingClipPromiseRef.current;
@@ -1233,6 +1243,17 @@ export function AiCameraPanel({
   }
 
   function flipAutoScored(other: 0 | 1) {
+    if (outcome) {
+      recordAiFeedbackSample({
+        matchId,
+        action: "flip",
+        suggestedWinner: outcome.suggestedWinner,
+        actualWinner: other,
+        endReason: outcome.endReason,
+        shotCount: outcome.shotCount,
+        bounces: outcome.bounces
+      });
+    }
     if (onOverrideLastPoint) {
       onOverrideLastPoint(other);
     } else if (onUndoPoint) {

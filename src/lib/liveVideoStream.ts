@@ -1,6 +1,29 @@
-const RTC_CONFIG: RTCConfiguration = {
-  iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
+const DEFAULT_RTC_CONFIG: RTCConfiguration = {
+  iceServers: [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" }
+  ]
 };
+
+let cachedRtcConfigPromise: Promise<RTCConfiguration> | undefined;
+
+async function getRtcConfig(): Promise<RTCConfiguration> {
+  if (cachedRtcConfigPromise) return cachedRtcConfigPromise;
+  cachedRtcConfigPromise = (async () => {
+    try {
+      const res = await fetch("/api/turn-credentials", { cache: "no-store" });
+      if (!res.ok) return DEFAULT_RTC_CONFIG;
+      const data = (await res.json()) as { iceServers?: RTCIceServer[] };
+      if (Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
+        return { iceServers: data.iceServers };
+      }
+      return DEFAULT_RTC_CONFIG;
+    } catch {
+      return DEFAULT_RTC_CONFIG;
+    }
+  })();
+  return cachedRtcConfigPromise;
+}
 
 const RTC_CHANNEL_PREFIX = "acetrack-rtc:";
 
@@ -81,7 +104,8 @@ export function startLiveVideoBroadcaster(
       peers.delete(viewerId);
     }
 
-    const pc = new RTCPeerConnection(RTC_CONFIG);
+    const rtcConfig = await getRtcConfig();
+    const pc = new RTCPeerConnection(rtcConfig);
     peers.set(viewerId, pc);
 
     for (const track of stream.getTracks()) {
@@ -229,7 +253,8 @@ export function startLiveVideoReceiver(
     }
 
     callbacks.onStatus("connecting");
-    pc = new RTCPeerConnection(RTC_CONFIG);
+    const rtcConfig = await getRtcConfig();
+    pc = new RTCPeerConnection(rtcConfig);
     pc.addTransceiver("video", { direction: "recvonly" });
 
     pc.ontrack = (event) => {

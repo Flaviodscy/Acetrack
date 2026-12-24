@@ -15497,7 +15497,7 @@ input {
 
 .coach-starter-chip {
   flex: 0 0 auto;
-  min-height: 38px;
+  min-height: 44px;
   padding: 6px 12px;
   border-radius: 999px;
   border: 1px solid rgba(30, 43, 17, 0.12);

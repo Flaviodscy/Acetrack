@@ -14,40 +14,19 @@ export interface ImageUploadResult {
 }
 
 /**
- * Upload image to Telegra.ph (free, no account needed for basic use)
- * Takes base64 or file and returns direct URL
+ * Store player photo privately as a data URL in the user's own profile (no public third-party upload).
  */
 export async function uploadImageToTelegraph(
   fileBase64: string,
-  fileName: string = "profile"
+  _fileName: string = "profile"
 ): Promise<ImageUploadResult> {
-  try {
-    // Telegra.ph API endpoint
-    const response = await fetch("https://telegra.ph/upload", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        file: fileBase64,
-        filename: fileName,
-      }),
-    });
-
-    const data = (await response.json()) as { ok?: boolean; error?: string; src?: string };
-
-    if (!data.ok) {
-      return { success: false, error: data.error || "Upload failed" };
-    }
-
-    // Telegra returns relative URL, convert to full https URL
-    const fullUrl = `https://telegra.ph${data.src}`;
-
-    return { success: true, url: fullUrl };
-  } catch (error) {
-    console.error("Telegraph upload error:", error);
-    return { success: false, error: "Upload service unavailable" };
+  if (!fileBase64 || typeof fileBase64 !== "string") {
+    return { success: false, error: "Invalid image data" };
   }
+  const normalized = fileBase64.startsWith("data:")
+    ? fileBase64
+    : `data:image/jpeg;base64,${fileBase64}`;
+  return { success: true, url: normalized };
 }
 
 /**
