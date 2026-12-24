@@ -4,13 +4,33 @@ import react from "@vitejs/plugin-react";
 
 type RtcEntry = { viewerId: string; sdp: unknown; createdAt: number };
 
+const DEFAULT_ICE_SERVERS = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" }
+];
+
 function acetrackDevApiPlugin(): Plugin {
-  const liveBroadcastStore = new Map<string, { data: Record<string, unknown>; savedAt: number }>();
+  const liveBroadcastStore = new Map<
+    string,
+    { data: Record<string, unknown>; writeToken: string; savedAt: number }
+  >();
   const rtcStore = new Map<string, { offers: Map<string, RtcEntry>; answers: Map<string, RtcEntry> }>();
 
   return {
     name: "acetrack-dev-api",
     configureServer(server) {
+      server.middlewares.use("/api/turn-credentials", (req, res) => {
+        res.setHeader("Cache-Control", "no-store, max-age=0");
+        res.setHeader("Content-Type", "application/json");
+        if (req.method !== "GET" && req.method !== "POST") {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ error: "Method not allowed" }));
+          return;
+        }
+        res.statusCode = 200;
+        res.end(JSON.stringify({ iceServers: DEFAULT_ICE_SERVERS, provider: "stun-only" }));
+      });
+
       server.middlewares.use("/api/live-broadcast", (req, res) => {
         res.setHeader("Cache-Control", "no-store, max-age=0");
         res.setHeader("Content-Type", "application/json");
@@ -88,7 +108,24 @@ function acetrackDevApiPlugin(): Plugin {
                 res.end(JSON.stringify({ error: "Invalid broadcast payload" }));
                 return;
               }
-              liveBroadcastStore.set(id, { data: payload, savedAt: Date.now() });
+
+              const writeToken = typeof payload.writeToken === "string" ? payload.writeToken.trim() : "";
+              const existing = liveBroadcastStore.get(id);
+              if (existing && existing.writeToken && writeToken !== existing.writeToken) {
+                res.statusCode = 403;
+                res.end(JSON.stringify({ error: "Forbidden: invalid broadcast write token" }));
+                return;
+              }
+
+              const cleanBroadcast = { ...payload };
+              delete cleanBroadcast.writeToken;
+              cleanBroadcast.updatedAt = new Date().toISOString();
+
+              liveBroadcastStore.set(id, {
+                data: cleanBroadcast,
+                writeToken: existing?.writeToken || writeToken || "",
+                savedAt: Date.now()
+              });
               if (liveBroadcastStore.size > 250) {
                 const oldest = liveBroadcastStore.keys().next().value;
                 if (oldest) {
@@ -209,6 +246,22 @@ function acetrackDevApiPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [react(), acetrackDevApiPlugin()],
+  build: {
+    chunkSizeWarningLimit: 700,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("node_modules/firebase") || id.includes("node_modules/@firebase")) {
+            return "firebase-vendor";
+          }
+          if (id.includes("node_modules/lucide-react")) {
+            return "icons-vendor";
+          }
+          return undefined;
+        }
+      }
+    }
+  },
   test: {
     environment: "jsdom",
     globals: true,

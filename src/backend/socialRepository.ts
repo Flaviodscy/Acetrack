@@ -1,4 +1,5 @@
 import { getFirebaseDb } from "./firebaseClient";
+import { safeRandomId } from "../lib/safeId";
 import type { UserProfile } from "../types/domain";
 
 export type SocialProfileSnapshot = {
@@ -409,7 +410,7 @@ function mergeFriendship(current: Friendship, next: Friendship): Friendship {
 function createSocialAction(type: SocialAction["type"], fromUserId: string, toUserId: string, fromProfile: SocialProfileSnapshot, toProfile: SocialProfileSnapshot): SocialAction {
   const now = new Date().toISOString();
   return {
-    id: crypto.randomUUID(),
+    id: safeRandomId(),
     createdAt: now,
     fromProfile,
     fromUserId,
@@ -436,7 +437,7 @@ function createSocialMessage(
 
   const now = new Date().toISOString();
   return {
-    id: crypto.randomUUID(),
+    id: safeRandomId(),
     body: body.trim(),
     createdAt: now,
     friendshipId: friendship.id,

@@ -19,6 +19,7 @@ import {
 } from "../backend/liveBroadcastRepository";
 import { getAllCourtLines, getCourtXBounds, ITF_COURT } from "../lib/courtHomography";
 import { startLiveVideoReceiver } from "../lib/liveVideoStream";
+import { useScreenWakeLock } from "../hooks/useScreenWakeLock";
 
 function formatAgo(iso: string, nowMs: number): string {
   const diffSec = Math.max(0, Math.floor((nowMs - new Date(iso).getTime()) / 1000));
@@ -49,6 +50,8 @@ export function LiveSpectatorScreen({ broadcastId }: { broadcastId: string }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [videoStatus, setVideoStatus] = useState<"connecting" | "live" | "waiting">("connecting");
   const [rtcStream, setRtcStream] = useState<MediaStream | null>(null);
+
+  useScreenWakeLock(phase === "ready" && broadcast?.status === "live");
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);

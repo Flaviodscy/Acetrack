@@ -17062,3 +17062,157 @@ input {
   background: #dc2626;
   color: #ffffff;
 }
+
+/* Plan Badge on Profile Hero */
+.profile-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.profile-badge-row .rating-pill {
+  margin-top: 0;
+}
+
+.plan-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 850;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  background: rgba(30, 43, 17, 0.08);
+  color: #1e2b11;
+}
+
+.plan-pill.is-admin,
+.plan-pill.is-elite {
+  background: #16220a;
+  color: #cdea5f;
+}
+
+.plan-pill.is-pro {
+  background: #d9f36f;
+  color: #16220a;
+}
+
+/* Admin Default Plan Selector */
+.admin-default-plan-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: #f6f9ef;
+  border: 1px solid rgba(30, 43, 17, 0.08);
+}
+
+.admin-default-plan-row label {
+  display: grid;
+  gap: 2px;
+}
+
+.admin-default-plan-row strong {
+  font-size: 0.86rem;
+  color: #182019;
+}
+
+.admin-default-plan-row small {
+  font-size: 0.74rem;
+  color: rgba(30, 43, 17, 0.65);
+}
+
+.admin-default-plan-row select {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(30, 43, 17, 0.16);
+  background: #ffffff;
+  color: #182019;
+  font: inherit;
+  font-weight: 700;
+}
+
+/* SwingVision-style Clip Bounce Map & Slow-Mo Highlight Reel */
+.camera-clip-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.clip-bounce-minimap {
+  width: 54px;
+  height: 86px;
+  flex-shrink: 0;
+  border-radius: 8px;
+}
+
+.clip-call-chip {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.clip-call-chip.is-in {
+  background: #cdea5f;
+  color: #142009;
+}
+
+.clip-call-chip.is-out {
+  background: #ff2d78;
+  color: #ffffff;
+}
+
+.highlight-reel-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.reel-speed-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: #f3f7ea;
+}
+
+.reel-speed-label {
+  padding: 0 6px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: rgba(30, 43, 17, 0.65);
+  text-transform: uppercase;
+}
+
+.reel-speed-btn {
+  min-height: 36px;
+  min-width: 44px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: transparent;
+  color: #1e2b11;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.reel-speed-btn.active {
+  background: #16220a;
+  color: #cdea5f;
+}

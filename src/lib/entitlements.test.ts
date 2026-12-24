@@ -63,4 +63,19 @@ describe("entitlements", () => {
     expect(admin.liveFeedUrl).toBe(true);
     expect(admin.aiCoach).toBe(true);
   });
+
+  it("uses global defaultPlan for unassigned users", () => {
+    const eliteDefault = resolveEffectiveFeatures({ ...DEFAULT_FEATURE_FLAGS, defaultPlan: "elite" }, {}, false);
+    expect(eliteDefault.aiCamera).toBe(true);
+    expect(eliteDefault.liveFeedUrl).toBe(true);
+    expect(eliteDefault.aiCoach).toBe(true);
+
+    const proDefault = resolveEffectiveFeatures({ ...DEFAULT_FEATURE_FLAGS, defaultPlan: "pro" }, {}, false);
+    expect(proDefault.aiCamera).toBe(true);
+    expect(proDefault.liveFeedUrl).toBe(false);
+
+    const freeDefault = resolveEffectiveFeatures({ ...DEFAULT_FEATURE_FLAGS, defaultPlan: "free" }, {}, false);
+    expect(freeDefault.aiCamera).toBe(false);
+    expect(freeDefault.social).toBe(true);
+  });
 });

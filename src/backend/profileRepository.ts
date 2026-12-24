@@ -1,8 +1,14 @@
 import { getFirebaseDb } from "./firebaseClient";
 import { deletePlayerDirectoryProfile, publishPlayerDirectoryProfile } from "./playerDirectoryRepository";
+import { safeRandomId } from "../lib/safeId";
 import type { AdminUserProfile, BackendMode, UserProfile } from "../types/domain";
 
 const LOCAL_PROFILE_KEY = "acetrack:profile";
+
+export type SaveUserProfileOptions = {
+  isSelf?: boolean;
+  asAdmin?: boolean;
+};
 
 export async function loadUserProfile(userId: string): Promise<{ mode: BackendMode; profile?: UserProfile }> {
   const db = await getFirebaseDb();
@@ -23,22 +29,82 @@ export async function loadUserProfile(userId: string): Promise<{ mode: BackendMo
   return { mode: "local", profile: readLocalProfile() };
 }
 
-export async function saveUserProfile(userId: string, profile: UserProfile): Promise<{ mode: BackendMode }> {
+export async function subscribeToUserProfile(
+  userId: string,
+  onProfile: (profile: UserProfile) => void
+): Promise<() => void> {
   const db = await getFirebaseDb();
+  if (!db) return () => undefined;
 
   try {
-    saveLocalProfile(profile);
-  } catch (error) {
-    console.warn("Local profile save failed.", error);
+    const { doc, onSnapshot } = await import("firebase/firestore");
+    return onSnapshot(
+      doc(db, "users", userId, "profile", "main"),
+      (snapshot) => {
+        if (snapshot.exists()) {
+          const next = deserializeProfile(snapshot.data());
+          try {
+            saveLocalProfile(next);
+          } catch {
+            // Ignore storage quota errors
+          }
+          onProfile(next);
+        }
+      },
+      (error) => {
+        console.warn("Firebase profile subscription failed.", error);
+      }
+    );
+  } catch {
+    return () => undefined;
+  }
+}
+
+export async function saveUserProfile(
+  userId: string,
+  profile: UserProfile,
+  options: SaveUserProfileOptions = {}
+): Promise<{ mode: BackendMode }> {
+  const isSelf = options.isSelf ?? true;
+  const asAdmin = options.asAdmin ?? false;
+  const db = await getFirebaseDb();
+
+  if (isSelf) {
+    try {
+      saveLocalProfile(profile);
+    } catch (error) {
+      console.warn("Local profile save failed.", error);
+    }
   }
 
   if (db) {
     try {
       const { doc, setDoc } = await import("firebase/firestore");
-      await setDoc(doc(db, "users", userId, "profile", "main"), {
-        ...serializeProfile(profile),
-        updatedAt: new Date().toISOString()
-      });
+      const ref = doc(db, "users", userId, "profile", "main");
+      const serialized = stripUndefined(serializeProfile(profile)) as Record<string, unknown>;
+
+      if (asAdmin) {
+        const adminPayload: Record<string, unknown> = {
+          ...serialized,
+          featureOverrides: profile.featureOverrides ? stripUndefined(profile.featureOverrides) : {},
+          updatedAt: new Date().toISOString()
+        };
+        await setDoc(ref, adminPayload);
+      } else {
+        // Non-admin writes must never modify or clobber admin-controlled subscription fields.
+        delete serialized.plan;
+        delete serialized.subscriptionStatus;
+        delete serialized.featureOverrides;
+        await setDoc(
+          ref,
+          {
+            ...serialized,
+            updatedAt: new Date().toISOString()
+          },
+          { merge: true }
+        );
+      }
+
       await publishPlayerDirectoryProfile(userId, profile).catch((error) => {
         console.warn("Public profile publish failed.", error);
       });
@@ -52,13 +118,15 @@ export async function saveUserProfile(userId: string, profile: UserProfile): Pro
 }
 
 export async function createManagedUserProfile(profile: UserProfile, email?: string): Promise<{ mode: BackendMode; userId: string }> {
-  const userId = `managed-${crypto.randomUUID()}`;
+  const userId = `managed-${safeRandomId()}`;
   const db = await getFirebaseDb();
 
   if (db) {
     const { doc, setDoc } = await import("firebase/firestore");
+    const serialized = stripUndefined(serializeProfile(profile)) as Record<string, unknown>;
     await setDoc(doc(db, "users", userId, "profile", "main"), {
-      ...serializeProfile(profile),
+      ...serialized,
+      featureOverrides: profile.featureOverrides ? stripUndefined(profile.featureOverrides) : {},
       accountType: "managed",
       email: email?.trim().toLowerCase() || "",
       updatedAt: new Date().toISOString()
@@ -121,6 +189,17 @@ function deserializeProfile(data: Record<string, unknown>): UserProfile {
       ? profile.skills.map((skill) => Array.isArray(skill) ? skill : [skill.label, skill.value])
       : []
   };
+}
+
+function stripUndefined(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripUndefined);
+  if (!value || typeof value !== "object") return value;
+
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .filter(([, entryValue]) => entryValue !== undefined)
+      .map(([key, entryValue]) => [key, stripUndefined(entryValue)])
+  );
 }
 
 function readLocalProfile() {

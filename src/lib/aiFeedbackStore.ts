@@ -1,4 +1,5 @@
 import type { ClipBounceMeta } from "./clipStore";
+import { safeRandomId } from "./safeId";
 
 export type AiFeedbackSample = {
   id: string;
@@ -30,7 +31,7 @@ export function listAiFeedbackSamples(): AiFeedbackSample[] {
 export function recordAiFeedbackSample(sample: Omit<AiFeedbackSample, "id" | "createdAt">): AiFeedbackSample {
   const entry: AiFeedbackSample = {
     ...sample,
-    id: crypto.randomUUID(),
+    id: safeRandomId(),
     createdAt: new Date().toISOString()
   };
   if (typeof window !== "undefined") {

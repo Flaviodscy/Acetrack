@@ -1,4 +1,5 @@
 import { getFirebaseAuth, isFirebaseConfigured } from "./firebaseClient";
+import { safeRandomId } from "../lib/safeId";
 import type { User } from "firebase/auth";
 
 const LOCAL_USER_KEY = "acetrack:local-user-id";
@@ -131,7 +132,7 @@ export async function signOutAppUser() {
 function getLocalUser(): AppUser {
   let id = window.localStorage.getItem(LOCAL_USER_KEY);
   if (!id) {
-    id = `local-${crypto.randomUUID()}`;
+    id = `local-${safeRandomId()}`;
     window.localStorage.setItem(LOCAL_USER_KEY, id);
   }
 

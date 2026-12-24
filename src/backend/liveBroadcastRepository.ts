@@ -1,4 +1,5 @@
 import { getFirebaseDb } from "./firebaseClient";
+import { safeRandomId } from "../lib/safeId";
 import type { SetScore } from "../lib/tennisScoring";
 import type { LiveStats } from "../lib/liveStats";
 
@@ -60,11 +61,11 @@ function getOrCreateWriteToken(id: string): string {
     const key = `${TOKEN_PREFIX}${id}`;
     const existing = window.localStorage.getItem(key);
     if (existing) return existing;
-    const next = crypto.randomUUID();
+    const next = safeRandomId();
     window.localStorage.setItem(key, next);
     return next;
   } catch {
-    return crypto.randomUUID();
+    return safeRandomId();
   }
 }
 
@@ -221,7 +222,7 @@ export async function startLiveBroadcast(
   players: [string, string],
   initial: Omit<LiveBroadcast, "id" | "ownerUserId" | "players" | "updatedAt">
 ): Promise<{ id: string; broadcast: LiveBroadcast }> {
-  const id = crypto.randomUUID();
+  const id = safeRandomId();
   const payload = stripUndefined({
     ...initial,
     id,

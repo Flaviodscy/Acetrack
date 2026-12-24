@@ -26,6 +26,7 @@ import {
 import { ColorMotionBallFinder, detectFrame, loadObjectDetector, type VisionFrameSource } from "../lib/aiVision";
 import { recordAiFeedbackSample } from "../lib/aiFeedbackStore";
 import { saveClip, type ClipBounceMeta, type ClipMeta } from "../lib/clipStore";
+import { safeRandomId } from "../lib/safeId";
 import type { LiveAiTelemetry } from "../backend/liveBroadcastRepository";
 import {
   DEFAULT_COURT_CORNERS,
@@ -183,12 +184,35 @@ function looksLikeHlsUrl(url: string): boolean {
   return /\.m3u8(\?|$)/i.test(url);
 }
 
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  if (typeof ctx.roundRect === "function") {
+    ctx.roundRect(x, y, w, h, radius);
+    return;
+  }
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
 export function AiCameraPanel({
   playerNames,
   matchId,
   scoreLabel,
   pointDisplay,
   voiceEnabled = true,
+  allowAutoScore = true,
   onConfirmPoint,
   onOverrideLastPoint,
   onUndoPoint,
@@ -202,6 +226,7 @@ export function AiCameraPanel({
   scoreLabel: string;
   pointDisplay?: [string, string];
   voiceEnabled?: boolean;
+  allowAutoScore?: boolean;
   onConfirmPoint: (player: 0 | 1) => void;
   onOverrideLastPoint?: (player: 0 | 1) => void;
   onUndoPoint?: () => void;
@@ -218,6 +243,7 @@ export function AiCameraPanel({
   const [farSidePlayer, setFarSidePlayer] = useState<0 | 1>(initial.farSidePlayer);
   const [doubles, setDoubles] = useState(initial.doubles);
   const [autoScore, setAutoScore] = useState(initial.autoScore);
+  const effectiveAutoScore = allowAutoScore && autoScore;
   const [voiceCalls, setVoiceCalls] = useState(initial.voiceCalls);
   const [streamUrlInput, setStreamUrlInput] = useState(initial.streamUrl);
   const [activeStreamUrl, setActiveStreamUrl] = useState("");
@@ -288,7 +314,7 @@ export function AiCameraPanel({
     cornersRef.current = corners;
     doublesRef.current = doubles;
     farSidePlayerRef.current = farSidePlayer;
-    autoScoreRef.current = autoScore;
+    autoScoreRef.current = effectiveAutoScore;
     voiceCallsRef.current = voiceCalls;
     engineRef.current.doubles = doubles;
     engineRef.current.farSidePlayer = farSidePlayer;
@@ -300,7 +326,7 @@ export function AiCameraPanel({
       voiceCalls,
       streamUrl: streamUrlInput
     });
-  }, [corners, farSidePlayer, doubles, autoScore, voiceCalls, streamUrlInput]);
+  }, [corners, farSidePlayer, doubles, autoScore, effectiveAutoScore, voiceCalls, streamUrlInput]);
 
   useEffect(() => {
     playerNamesRef.current = playerNames;
@@ -320,7 +346,7 @@ export function AiCameraPanel({
   useEffect(() => {
     onTelemetryChange?.({
       active: true,
-      autoScore,
+      autoScore: effectiveAutoScore,
       doubles,
       sourceMode: mode,
       lastCall: lastCallBadge || undefined,
@@ -333,7 +359,7 @@ export function AiCameraPanel({
         marginCm: b.call.marginCm
       }))
     });
-  }, [autoScore, doubles, mode, lastCallBadge, liveShotCount, liveSpeedKmh, recentBounces]);
+  }, [effectiveAutoScore, doubles, mode, lastCallBadge, liveShotCount, liveSpeedKmh, recentBounces]);
 
   useEffect(() => {
     onBroadcastStreamChangeRef.current = onBroadcastStreamChange;
@@ -511,7 +537,7 @@ export function AiCameraPanel({
     const clip = directClip ?? (clipPromise ? await clipPromise : undefined);
     if (!clip) return;
     const meta: ClipMeta = {
-      id: crypto.randomUUID(),
+      id: safeRandomId(),
       matchId,
       createdAt: new Date().toISOString(),
       players: [...playerNamesRef.current] as [string, string],
@@ -674,8 +700,7 @@ export function AiCameraPanel({
     ctx.fillStyle = "rgba(14, 21, 10, 0.82)";
     ctx.strokeStyle = autoScoreRef.current ? "rgba(205, 234, 95, 0.85)" : "rgba(255, 255, 255, 0.35)";
     ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.roundRect(10, 10, hudW, 36, 9);
+    drawRoundedRectPath(ctx, 10, 10, hudW, 36, 9);
     ctx.fill();
     ctx.stroke();
 
@@ -696,8 +721,7 @@ export function AiCameraPanel({
       const cx = Math.max(10 + hudW + 6, width - cw - 10);
       if (cx + cw <= width - 4) {
         ctx.fillStyle = isOut ? "#ff2d78" : "#cdea5f";
-        ctx.beginPath();
-        ctx.roundRect(cx, 10, cw, 24, 999);
+        drawRoundedRectPath(ctx, cx, 10, cw, 24, 999);
         ctx.fill();
         ctx.fillStyle = isOut ? "#ffffff" : "#142009";
         ctx.fillText(callText, cx + 9, 26);
@@ -1329,7 +1353,7 @@ export function AiCameraPanel({
           <span className={`ai-calib-pill ${quadIsValid ? "is-locked" : "is-invalid"}`}>
             {quadIsValid ? (isLocked ? "Court Locked" : "Court Aligned") : "Align Box"}
           </span>
-          {autoScore && <span className="ai-live-score-chip">AI Score ON</span>}
+          {effectiveAutoScore && <span className="ai-live-score-chip">AI Score ON</span>}
           {isRecording && (
             <span className="ai-rec-dot" title="Recording point clip">
               REC
@@ -1557,11 +1581,15 @@ export function AiCameraPanel({
 
           <div className="ai-camera-buttons">
             <button
-              className={`ghost-button ${autoScore ? "ai-btn-active" : ""}`}
+              className={`ghost-button ${effectiveAutoScore ? "ai-btn-active" : ""}`}
               type="button"
+              disabled={!allowAutoScore}
               onClick={() => setAutoScore((prev) => !prev)}
             >
-              <Sparkles size={15} /> AI Live Score: {autoScore ? "ON" : "OFF"}
+              <Sparkles size={15} />{" "}
+              {!allowAutoScore
+                ? "AI Live Score: Locked (Plan)"
+                : `AI Live Score: ${effectiveAutoScore ? "ON" : "OFF"}`}
             </button>
 
             <button

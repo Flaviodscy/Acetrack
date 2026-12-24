@@ -23,6 +23,8 @@ rules_version = '2';
 //   - name, shortName, avatar, portrait, location, rating, hand, favoritePro, xpText: string
 //   - avatarUrl, photoDataUrl, email, updatedAt: string (optional)
 //   - accountType: "managed" | "registered" (optional)
+//   - plan, subscriptionStatus: string (optional; admin-only entitlement fields)
+//   - featureOverrides: map (optional; admin-only per-user feature overrides)
 //   - level, xp: number
 //   - homeArea, engagement, skillVotes, equipment: map
 //   - skills: list
@@ -85,6 +87,13 @@ rules_version = '2';
 //   - totalPoints, tournamentsPlayed, tournamentsWon: number
 //   - ratingTrend: "up" | "down" | "stable"
 //   - lastUpdated: timestamp
+//
+// Collection: appConfig/{configId} (doc ID typically "features")
+//   - aiCamera, aiAutoScore, liveFeedUrl, aiCoach, social, watchRemote, shareCards, voiceScoring: bool
+//   - defaultPlan: string ("free" | "pro" | "elite")
+//   - announcementBanner: string
+//   - updatedAt: string (optional, ISO 8601)
+//   - updatedBy: string (optional)
 //
 // ===============================================================
 
@@ -151,8 +160,17 @@ service cloud.firestore {
     // ===============================================================
 
     match /users/{userId}/profile/{profileId} {
-      allow read: if isOwner(userId) || isAdmin();
-      allow write: if isOwner(userId) || isAdmin();
+      allow read, delete: if isOwner(userId) || isAdmin();
+      allow create: if isAdmin()
+        || (isOwner(userId)
+          && !("plan" in request.resource.data)
+          && !("subscriptionStatus" in request.resource.data)
+          && !("featureOverrides" in request.resource.data));
+      allow update: if isAdmin()
+        || (isOwner(userId)
+          && request.resource.data.get("plan", null) == resource.data.get("plan", null)
+          && request.resource.data.get("subscriptionStatus", null) == resource.data.get("subscriptionStatus", null)
+          && request.resource.data.get("featureOverrides", null) == resource.data.get("featureOverrides", null));
     }
 
     // Admin collection-group query used by profileRepository.listUserProfiles()
@@ -257,6 +275,15 @@ service cloud.firestore {
         && request.resource.data.ownerUserId == resource.data.ownerUserId;
       allow delete: if isAuthenticated()
         && resource.data.ownerUserId == request.auth.uid;
+    }
+
+    // ===============================================================
+    // App Config (global feature flags & announcement banner)
+    // ===============================================================
+
+    match /appConfig/{configId} {
+      allow read: if true;
+      allow write: if isAdmin();
     }
 
     // ===============================================================

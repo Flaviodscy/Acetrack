@@ -1,4 +1,5 @@
 import { getCompletedSets, getFinalScore, type MatchState } from "../lib/tennisScoring";
+import { safeRandomId } from "../lib/safeId";
 import type { MatchRecord } from "../types/domain";
 
 export type MatchStatsInput = MatchRecord["stats"];
@@ -17,7 +18,7 @@ export function createMatchRecord(
   const participantUserIds = Array.from(new Set((sideUserIds ?? [userId, ""]).filter(Boolean)));
 
   return {
-    id: crypto.randomUUID(),
+    id: safeRandomId(),
     userId,
     participantUserIds,
     sideUserIds,

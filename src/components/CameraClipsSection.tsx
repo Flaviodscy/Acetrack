@@ -1,12 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, Play, Share2, Trash2, Video, X } from "lucide-react";
-import { deleteClip, getClipBlob, listClips, type ClipMeta } from "../lib/clipStore";
+import { deleteClip, getClipBlob, listClips, type ClipBounceMeta, type ClipMeta } from "../lib/clipStore";
+import { getAllCourtLines, getCourtXBounds, ITF_COURT } from "../lib/courtHomography";
 
 type ClipEntry = {
   meta: ClipMeta;
   url: string;
   blob: Blob;
 };
+
+const PLAYBACK_SPEEDS = [0.5, 1, 1.5] as const;
 
 function formatDuration(ms: number): string {
   const sec = Math.max(1, Math.round(ms / 1000));
@@ -24,6 +27,58 @@ function formatReasonBadge(reason?: string): string {
   }
 }
 
+function getLatestBounceBadge(bounces?: ClipBounceMeta[]): { label: string; isOut: boolean } | undefined {
+  if (!bounces || bounces.length === 0) return undefined;
+  const last = bounces[bounces.length - 1];
+  return {
+    label: last.isIn ? `IN · ${last.marginCm}cm` : `OUT · ${last.marginCm}cm`,
+    isOut: !last.isIn
+  };
+}
+
+function ClipBounceMinimap({ bounces }: { bounces: ClipBounceMeta[] }) {
+  const [minX, maxX] = getCourtXBounds(false);
+  const spanX = maxX - minX;
+  const padX = 8;
+  const padY = 8;
+  const svgW = 72;
+  const svgH = 114;
+  const innerW = svgW - padX * 2;
+  const innerH = svgH - padY * 2;
+
+  const mapX = (x: number) => padX + ((x - minX) / spanX) * innerW;
+  const mapY = (y: number) => padY + (y / ITF_COURT.length) * innerH;
+
+  return (
+    <svg viewBox={`0 0 ${svgW} ${svgH}`} className="clip-bounce-minimap" aria-label="Clip 2D bounce map">
+      <rect x="0" y="0" width={svgW} height={svgH} rx="8" fill="#183823" />
+      {getAllCourtLines(false).map((seg, idx) => (
+        <line
+          key={idx}
+          x1={mapX(seg.start.x)}
+          y1={mapY(seg.start.y)}
+          x2={mapX(seg.end.x)}
+          y2={mapY(seg.end.y)}
+          stroke={seg.kind === "net" ? "#cdea5f" : "rgba(255,255,255,0.72)"}
+          strokeWidth={seg.kind === "net" ? 1.6 : 0.9}
+          strokeDasharray={seg.kind === "net" ? "2.5 2" : undefined}
+        />
+      ))}
+      {bounces.map((b, idx) => (
+        <circle
+          key={idx}
+          cx={Math.max(4, Math.min(svgW - 4, mapX(b.courtX)))}
+          cy={Math.max(4, Math.min(svgH - 4, mapY(b.courtY)))}
+          r="3.4"
+          fill={b.isIn ? "#cdea5f" : "#ff2d78"}
+          stroke="#fff"
+          strokeWidth="1"
+        />
+      ))}
+    </svg>
+  );
+}
+
 export function CameraClipsSection({
   clipsVersion,
   onAction
@@ -34,6 +89,8 @@ export function CameraClipsSection({
   const [entries, setEntries] = useState<ClipEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [reelIndex, setReelIndex] = useState<number | null>(null);
+  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
+  const reelVideoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -70,6 +127,29 @@ export function CameraClipsSection({
       createdUrls.forEach((url) => URL.revokeObjectURL(url));
     };
   }, [clipsVersion]);
+
+  // Apply slow-motion / speed rate whenever reel video changes or speed toggles
+  useEffect(() => {
+    if (reelVideoRef.current) {
+      reelVideoRef.current.playbackRate = playbackSpeed;
+    }
+  }, [playbackSpeed, reelIndex]);
+
+  // Keyboard shortcuts for Highlight Reel review (ArrowLeft, ArrowRight, Escape)
+  useEffect(() => {
+    if (reelIndex === null) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setReelIndex(null);
+      } else if (event.key === "ArrowLeft") {
+        setReelIndex((i) => (i !== null && i > 0 ? i - 1 : 0));
+      } else if (event.key === "ArrowRight") {
+        setReelIndex((i) => (i !== null && i + 1 < entries.length ? i + 1 : i));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [reelIndex, entries.length]);
 
   function downloadEntry(entry: ClipEntry) {
     const ext = entry.meta.mimeType.includes("mp4") ? "mp4" : "webm";
@@ -114,6 +194,7 @@ export function CameraClipsSection({
   }
 
   const activeReelEntry = reelIndex !== null ? entries[reelIndex] : undefined;
+  const activeBounceBadge = activeReelEntry ? getLatestBounceBadge(activeReelEntry.meta.bounces) : undefined;
 
   return (
     <section className="camera-clips-section">
@@ -150,6 +231,7 @@ export function CameraClipsSection({
               day: "numeric"
             });
             const reasonBadge = formatReasonBadge(entry.meta.endReason);
+            const bounceBadge = getLatestBounceBadge(entry.meta.bounces);
             return (
               <article className="camera-clip-card" key={entry.meta.id}>
                 <div className="camera-clip-stage">
@@ -171,12 +253,24 @@ export function CameraClipsSection({
                       {reasonBadge ? ` · ${reasonBadge}` : ""}
                     </span>
                   </div>
+                  {bounceBadge && (
+                    <span className={bounceBadge.isOut ? "clip-call-chip is-out" : "clip-call-chip is-in"}>
+                      {bounceBadge.label}
+                    </span>
+                  )}
                 </div>
                 <div className="camera-clip-body">
-                  <strong>{winner} won the point</strong>
-                  <p>
-                    {entry.meta.scoreLabel} · {dateLabel} · {formatDuration(entry.meta.durationMs)}
-                  </p>
+                  <div className="camera-clip-meta-row">
+                    <div>
+                      <strong>{winner} won the point</strong>
+                      <p>
+                        {entry.meta.scoreLabel} · {dateLabel} · {formatDuration(entry.meta.durationMs)}
+                      </p>
+                    </div>
+                    {entry.meta.bounces && entry.meta.bounces.length > 0 && (
+                      <ClipBounceMinimap bounces={entry.meta.bounces} />
+                    )}
+                  </div>
                   <div className="camera-clip-actions">
                     <button className="ghost-button" type="button" onClick={() => setReelIndex(idx)}>
                       <Play size={15} /> Reel
@@ -204,12 +298,20 @@ export function CameraClipsSection({
       )}
 
       {activeReelEntry && reelIndex !== null && (
-        <div className="highlight-reel-overlay" role="dialog" aria-label="Dead-Time Trimmed Highlight Reel">
+        <div
+          className="highlight-reel-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Dead-Time Trimmed Highlight Reel"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setReelIndex(null);
+          }}
+        >
           <div className="highlight-reel-dialog">
             <header className="highlight-reel-header">
               <div>
                 <strong>Highlight Reel (Dead-Time Trimmed)</strong>
-                <span>Point {reelIndex + 1} of {entries.length}</span>
+                <span>Point {reelIndex + 1} of {entries.length} · ←/→ keys switch points</span>
               </div>
               <button
                 type="button"
@@ -223,12 +325,16 @@ export function CameraClipsSection({
 
             <div className="camera-clip-stage reel-stage">
               <video
+                ref={reelVideoRef}
                 key={activeReelEntry.meta.id}
                 src={activeReelEntry.url}
                 controls
                 autoPlay
                 playsInline
                 className="camera-clip-video"
+                onLoadedMetadata={(e) => {
+                  e.currentTarget.playbackRate = playbackSpeed;
+                }}
                 onEnded={() => {
                   if (reelIndex + 1 < entries.length) {
                     setReelIndex(reelIndex + 1);
@@ -247,6 +353,30 @@ export function CameraClipsSection({
                   {formatReasonBadge(activeReelEntry.meta.endReason) ? ` · ${formatReasonBadge(activeReelEntry.meta.endReason)}` : ""}
                 </span>
               </div>
+              {activeBounceBadge && (
+                <span className={activeBounceBadge.isOut ? "clip-call-chip is-out" : "clip-call-chip is-in"}>
+                  {activeBounceBadge.label}
+                </span>
+              )}
+            </div>
+
+            <div className="highlight-reel-controls-row">
+              <div className="reel-speed-group" role="group" aria-label="Playback speed">
+                <span className="reel-speed-label">Speed</span>
+                {PLAYBACK_SPEEDS.map((spd) => (
+                  <button
+                    key={spd}
+                    type="button"
+                    className={playbackSpeed === spd ? "reel-speed-btn active" : "reel-speed-btn"}
+                    onClick={() => setPlaybackSpeed(spd)}
+                  >
+                    {spd}×
+                  </button>
+                ))}
+              </div>
+              {activeReelEntry.meta.bounces && activeReelEntry.meta.bounces.length > 0 && (
+                <ClipBounceMinimap bounces={activeReelEntry.meta.bounces} />
+              )}
             </div>
 
             <div className="highlight-reel-nav">

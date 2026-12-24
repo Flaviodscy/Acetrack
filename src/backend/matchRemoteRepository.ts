@@ -1,4 +1,5 @@
 import { getFirebaseDb } from "./firebaseClient";
+import { safeRandomId } from "../lib/safeId";
 
 export type MatchRemoteCommandType = "aceA" | "aceB" | "end" | "pointA" | "pointB" | "undo";
 
@@ -30,10 +31,10 @@ export async function createMatchRemoteSession(ownerUserId: string, players: [st
   const session: MatchRemoteSession = {
     active: true,
     createdAt: now,
-    id: crypto.randomUUID(),
+    id: safeRandomId(),
     ownerUserId,
     players,
-    token: crypto.randomUUID(),
+    token: safeRandomId(),
     updatedAt: now
   };
 

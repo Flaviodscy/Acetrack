@@ -13,6 +13,7 @@ import {
   type OpponentStyle
 } from "../lib/aiCompanion";
 import { getPointDisplay } from "../lib/tennisScoring";
+import { safeRandomId } from "../lib/safeId";
 
 const STORAGE_KEY = "acetrack:ai-companion-messages";
 const MAX_MESSAGES = 40;
@@ -96,7 +97,7 @@ export function AiCompanionChat({
     if (!text || isThinking) return;
 
     const userMessage: CompanionMessage = {
-      id: `u-${crypto.randomUUID()}`,
+      id: `u-${safeRandomId()}`,
       role: "user",
       content: text,
       createdAt: new Date().toISOString()
@@ -126,7 +127,7 @@ export function AiCompanionChat({
         const data = (await response.json()) as { reply?: string };
         if (data.reply && data.reply.trim()) {
           appendMessage({
-            id: `a-${crypto.randomUUID()}`,
+            id: `a-${safeRandomId()}`,
             role: "assistant",
             content: data.reply.trim(),
             createdAt: new Date().toISOString(),
@@ -142,7 +143,7 @@ export function AiCompanionChat({
     }
 
     appendMessage({
-      id: `a-${crypto.randomUUID()}`,
+      id: `a-${safeRandomId()}`,
       role: "assistant",
       createdAt: new Date().toISOString(),
       ...localFallback
@@ -157,14 +158,14 @@ export function AiCompanionChat({
 
   function handleBuildGameplan() {
     const userMessage: CompanionMessage = {
-      id: `u-${crypto.randomUUID()}`,
+      id: `u-${safeRandomId()}`,
       role: "user",
       content: `Build a ${surface} court gameplan vs ${opponentStyle}.`,
       createdAt: new Date().toISOString()
     };
     const plan = generateGameplan(surface, opponentStyle, context);
     const botMessage: CompanionMessage = {
-      id: `a-${crypto.randomUUID()}`,
+      id: `a-${safeRandomId()}`,
       role: "assistant",
       createdAt: new Date().toISOString(),
       ...plan

@@ -91,7 +91,7 @@ export function getEffectiveFeatureState(
     return { allowed: PLAN_DEFAULTS.free[key], source: "suspended" };
   }
 
-  const plan: PlanTier = profile?.plan ?? "free";
+  const plan: PlanTier = profile?.plan ?? globalFlags.defaultPlan ?? "elite";
   return { allowed: PLAN_DEFAULTS[plan][key], source: "plan" };
 }
 

@@ -73,7 +73,7 @@ import {
 } from "./backend/matchRemoteRepository";
 import { listPlayerLocations, savePlayerLocation, subscribeToPlayerLocations, toNearbyPlayers } from "./backend/nearbyRepository";
 import { publishPlayerDirectoryProfile, searchPlayerDirectoryProfiles, type PlayerDirectoryProfile } from "./backend/playerDirectoryRepository";
-import { createManagedUserProfile, deleteUserProfile, listUserProfiles, loadUserProfile, saveUserProfile } from "./backend/profileRepository";
+import { createManagedUserProfile, deleteUserProfile, listUserProfiles, loadUserProfile, saveUserProfile, subscribeToUserProfile } from "./backend/profileRepository";
 import {
   acceptFriendRequest,
   declineFriendRequest,
@@ -123,6 +123,8 @@ import {
   resolveEffectiveFeatures
 } from "./lib/entitlements";
 import { listAiFeedbackSamples } from "./lib/aiFeedbackStore";
+import { safeRandomId } from "./lib/safeId";
+import { useScreenWakeLock } from "./hooks/useScreenWakeLock";
 import { AiCameraPanel } from "./components/AiCameraPanel";
 import { AiCompanionChat } from "./components/AiCompanionChat";
 import { CameraClipsSection } from "./components/CameraClipsSection";
@@ -284,7 +286,7 @@ export default function App() {
   const [activePokeAnimation, setActivePokeAnimation] = useState<string | null>(null);
   const [lastAnimatedActionId, setLastAnimatedActionId] = useState("");
   const [clippedHighlights, setClippedHighlights] = usePersistentState<HighlightClip[]>("acetrack:clipped-highlights", []);
-  const [currentMatchId, setCurrentMatchId] = usePersistentState<string>("acetrack:current-match-id", crypto.randomUUID());
+  const [currentMatchId, setCurrentMatchId] = usePersistentState<string>("acetrack:current-match-id", safeRandomId());
   const [liveBroadcastId, setLiveBroadcastId] = usePersistentState<string>("acetrack:live-broadcast-id", "");
   const [liveBroadcastSnapshot, setLiveBroadcastSnapshot] = useState<LiveBroadcast | undefined>();
   const [livePlayByPlay, setLivePlayByPlay] = usePersistentState<LivePlayByPlayItem[]>("acetrack:live-play-by-play", []);
@@ -339,6 +341,36 @@ export default function App() {
     [featureFlags, displayProfile, isAdmin]
   );
   const incomingChallenges = incomingActions.filter((action) => action.type === "challenge");
+
+  useScreenWakeLock(screen === "live" && matchMode === "playing");
+
+  useEffect(() => {
+    if (
+      (screen === "coach" && !effectiveFlags.aiCoach) ||
+      (screen === "social" && !effectiveFlags.social) ||
+      (screen === "highlights" && !effectiveFlags.shareCards)
+    ) {
+      setScreen("home");
+    }
+  }, [effectiveFlags.aiCoach, effectiveFlags.shareCards, effectiveFlags.social, screen, setScreen]);
+
+  useEffect(() => {
+    if (!appUser || appUser.mode !== "firebase") return;
+    let active = true;
+    let unsub: (() => void) | undefined;
+    void subscribeToUserProfile(appUser.id, (remoteProfile) => {
+      if (!active) return;
+      const sanitized = sanitizeProfile(remoteProfile, appUser);
+      setProfile(sanitized);
+    }).then((fn) => {
+      if (active) unsub = fn;
+      else fn();
+    });
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, [appUser, setProfile]);
 
   useEffect(() => {
     screenRef.current = screen;
@@ -671,7 +703,7 @@ export default function App() {
                 : `Point ${scorerName}`;
     setLivePlayByPlay((current) => [
       {
-        id: crypto.randomUUID(),
+        id: safeRandomId(),
         time: elapsedMatchTime,
         text: playText,
         score: scoreBadge,
@@ -782,7 +814,7 @@ export default function App() {
 
   function handleSimulatorCommand(type: "pointA" | "pointB" | "aceA" | "aceB" | "undo" | "end") {
     const cmd: MatchRemoteCommand = {
-      id: crypto.randomUUID(),
+      id: safeRandomId(),
       sessionId: remoteSession?.id || "simulated",
       token: remoteSession?.token || "simulated",
       type,
@@ -966,7 +998,7 @@ export default function App() {
     setLiveBroadcastSnapshot(undefined);
     setLivePlayByPlay([]);
     setShowAiCamera(false);
-    setCurrentMatchId(crypto.randomUUID());
+    setCurrentMatchId(safeRandomId());
     pointTagsRef.current = [];
     setPointTags([]);
     clearPendingScoringTags();
@@ -1005,6 +1037,10 @@ export default function App() {
 
   async function goLiveBroadcast() {
     if (broadcastBusy) return;
+    if (!effectiveFlags.liveFeedUrl) {
+      showMessage("Live Feed URL is not enabled for your plan.");
+      return;
+    }
     setBroadcastBusy(true);
     try {
       const activeUser = appUser ?? await getCurrentAppUser().catch(() => undefined);
@@ -1027,7 +1063,7 @@ export default function App() {
         streamUrl: liveStreamUrl,
         videoActive: Boolean(liveVideoStreamRef.current || liveStreamUrl)
       });
-      if (!showAiCamera) {
+      if (!showAiCamera && effectiveFlags.aiCamera) {
         setShowAiCamera(true);
       }
       setLiveBroadcastId(id);
@@ -1176,7 +1212,7 @@ export default function App() {
     setLiveBroadcastId("");
     setLiveBroadcastSnapshot(undefined);
     setLivePlayByPlay([]);
-    setCurrentMatchId(crypto.randomUUID());
+    setCurrentMatchId(safeRandomId());
     pointTagsRef.current = [];
     setPointTags([]);
     clearPendingScoringTags();
@@ -1208,7 +1244,7 @@ export default function App() {
     const nextMatch = createMatch(getMatchSideNames(normalizedOptions));
     nextMatch.server = getInitialServerSide(normalizedOptions);
     resetRemoteScoring("Creating watch remote...");
-    setCurrentMatchId(crypto.randomUUID());
+    setCurrentMatchId(safeRandomId());
     matchRef.current = nextMatch;
     matchOptionsRef.current = normalizedOptions;
     setMatchOptions(normalizedOptions);
@@ -1227,7 +1263,9 @@ export default function App() {
     setScreen("live");
     playUiSound("start", normalizedOptions.soundEnabled);
     showMessage("Match started");
-    createRemoteSessionForMatch(nextMatch);
+    if (effectiveFlags.watchRemote) {
+      createRemoteSessionForMatch(nextMatch);
+    }
   }
 
   async function createRemoteSessionForMatch(nextMatch: MatchState) {
@@ -1792,6 +1830,8 @@ export default function App() {
         {screen === "profile" && (
           <ProfileScreen
             accountStatus={accountStatus}
+            defaultPlan={featureFlags.defaultPlan}
+            isAdmin={isAdmin}
             profile={displayProfile}
             progression={progression}
             profileSaveStatus={profileSaveStatus}
@@ -1817,10 +1857,11 @@ export default function App() {
         {screen === "admin" && isAdmin && (
           <AdminScreen
             adminEmail={appUser?.email || ADMIN_EMAIL}
+            adminUserId={appUser?.id}
             featureFlags={featureFlags}
             onAction={showMessage}
             onSaveFeatureFlags={async (nextFlags) => {
-              const res = await saveFeatureFlags(nextFlags, appUser?.email || ADMIN_EMAIL);
+              const res = await saveFeatureFlags(nextFlags, "super-admin");
               setFeatureFlags(res.flags);
               showMessage(res.mode === "firebase" ? "Feature controls synced live" : "Feature controls saved");
             }}
@@ -2398,9 +2439,11 @@ function LiveMatchScreen({
           <button className={options.soundEnabled ? "audio-toggle-active" : "audio-toggle-muted"} onClick={onSoundToggle} title="Toggle Sound FX">
             {options.soundEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
           </button>
-          <button className={options.voiceEnabled ? "audio-toggle-active" : "audio-toggle-muted"} onClick={onVoiceRefereeToggle} title="Toggle Voice Umpire">
-            {options.voiceEnabled ? <Mic size={14} /> : <MicOff size={14} />}
-          </button>
+          {featureFlags.voiceScoring && (
+            <button className={options.voiceEnabled ? "audio-toggle-active" : "audio-toggle-muted"} onClick={onVoiceRefereeToggle} title="Toggle Voice Umpire">
+              {options.voiceEnabled ? <Mic size={14} /> : <MicOff size={14} />}
+            </button>
+          )}
           {featureFlags.aiCamera && (
             <button className={aiCameraOpen ? "audio-toggle-active" : ""} onClick={onToggleAiCamera} title="AI Camera & Live Score">
               <Video size={14} /> AI Score
@@ -2445,13 +2488,14 @@ function LiveMatchScreen({
         <span>{pendingAce !== undefined ? <Zap size={16} /> : <Radio size={16} />} {scoringStatus}</span>
         <strong><Clock3 size={16} /> {elapsedTime}</strong>
       </div>
-      {aiCameraOpen && (
+      {aiCameraOpen && featureFlags.aiCamera && (
         <AiCameraPanel
+          allowAutoScore={featureFlags.aiAutoScore}
           matchId={currentMatchId}
           playerNames={playerNames}
           pointDisplay={pointDisplay}
           scoreLabel={getLiveScoreSummary(match)}
-          voiceEnabled={options.voiceEnabled}
+          voiceEnabled={options.voiceEnabled && featureFlags.voiceScoring}
           onBroadcastStreamChange={onBroadcastStreamChange}
           onClipSaved={onAiClipSaved}
           onClose={onToggleAiCamera}
@@ -2464,6 +2508,7 @@ function LiveMatchScreen({
           onUndoPoint={onUndo}
         />
       )}
+      {featureFlags.liveFeedUrl && (
       <article className={liveBroadcastUrl ? "live-link-card is-active" : "live-link-card"}>
         <div className="live-link-copy">
           <p className="eyebrow">
@@ -2516,11 +2561,13 @@ function LiveMatchScreen({
           )}
         </div>
       </article>
+      )}
       <LiveStatsCard
         match={match}
         matchStats={matchStats}
         momentumChart={<MomentumChart history={match.history} finalState={match} />}
       />
+      {featureFlags.watchRemote && (
       <article className="watch-remote-card">
         <div>
           <p className="eyebrow"><Radio size={14} /> Watch remote</p>
@@ -2535,6 +2582,8 @@ function LiveMatchScreen({
           <button className="ghost-button" onClick={onShowWatchSimulator}><Sparkles size={16} /> Simulate</button>
         </div>
       </article>
+      )}
+      {featureFlags.voiceScoring && (
       <div className={voicePrompt ? "voice-assist-panel needs-choice" : "voice-assist-panel"}>
         <div className="voice-assist-copy">
           <span><Sparkles size={16} /></span>
@@ -2556,6 +2605,8 @@ function LiveMatchScreen({
           </div>
         )}
       </div>
+      )}
+      {featureFlags.voiceScoring && (
       <div className="voice-command-panel">
         {[
           [`Point ${compactSideLabels[0]}`, `point ${sideLabels[0]}`],
@@ -2568,6 +2619,7 @@ function LiveMatchScreen({
           <button key={command} onClick={() => onVoiceCommand(command)}>{label}</button>
         ))}
       </div>
+      )}
 
       <div className="point-actions">
         <button className="match-action primary" onClick={() => onPoint(0)}>
@@ -2590,22 +2642,28 @@ function LiveMatchScreen({
           <span className="action-icon"><RotateCcw size={24} /></span>
           <span className="action-label">Undo</span>
         </button>
-        <button className={isVoiceListening ? "match-action listening" : "match-action"} onClick={onVoiceToggle}>
-          <span className="action-icon"><Mic size={24} /></span>
-          <span className="action-label">{isVoiceListening ? "Listening" : "Voice"}</span>
-        </button>
+        {featureFlags.voiceScoring && (
+          <button className={isVoiceListening ? "match-action listening" : "match-action"} onClick={onVoiceToggle}>
+            <span className="action-icon"><Mic size={24} /></span>
+            <span className="action-label">{isVoiceListening ? "Listening" : "Voice"}</span>
+          </button>
+        )}
         <button className="match-action utility" onClick={onSoundToggle}>
           <span className="action-icon">{options.soundEnabled ? <Volume2 size={24} /> : <VolumeX size={24} />}</span>
           <span className="action-label">Sound</span>
         </button>
-        <button className="match-action utility" onClick={() => onClipPoint()}>
-          <span className="action-icon"><Camera size={24} /></span>
-          <span className="action-label">Clip point</span>
-        </button>
-        <button className={aiCameraOpen ? "match-action utility active" : "match-action utility"} onClick={onToggleAiCamera}>
-          <span className="action-icon"><Video size={24} /></span>
-          <span className="action-label">AI Camera</span>
-        </button>
+        {featureFlags.shareCards && (
+          <button className="match-action utility" onClick={() => onClipPoint()}>
+            <span className="action-icon"><Camera size={24} /></span>
+            <span className="action-label">Clip point</span>
+          </button>
+        )}
+        {featureFlags.aiCamera && (
+          <button className={aiCameraOpen ? "match-action utility active" : "match-action utility"} onClick={onToggleAiCamera}>
+            <span className="action-icon"><Video size={24} /></span>
+            <span className="action-label">AI Camera</span>
+          </button>
+        )}
       </div>
 
       {matchWinner !== undefined && <button className="ghost-button" onClick={onComplete}>View recap</button>}
@@ -3970,6 +4028,8 @@ function SocialScreen({
 
 function ProfileScreen({
   accountStatus,
+  defaultPlan,
+  isAdmin,
   profile,
   progression,
   profileSaveStatus,
@@ -3978,6 +4038,8 @@ function ProfileScreen({
   onSaveProfile
 }: {
   accountStatus: string;
+  defaultPlan: PlanTier;
+  isAdmin: boolean;
   profile: UserProfile;
   progression: MatchProgression;
   profileSaveStatus: string;
@@ -4095,7 +4157,18 @@ function ProfileScreen({
         <div>
           <h1>{profile.name}</h1>
           <p><MapPin size={17} /> {profile.location}</p>
-          <span className="rating-pill">{profile.rating}</span>
+          <div className="profile-badge-row">
+            <span className="rating-pill">{profile.rating}</span>
+            <span className={`plan-pill is-${isAdmin ? "admin" : profile.plan ?? defaultPlan}`}>
+              {isAdmin
+                ? "Super Admin"
+                : `${PLAN_LABELS[profile.plan ?? defaultPlan]}${
+                    profile.subscriptionStatus && profile.subscriptionStatus !== "active"
+                      ? ` · ${profile.subscriptionStatus}`
+                      : ""
+                  }`}
+            </span>
+          </div>
         </div>
         <button className="account-button" onClick={() => setIsEditing((editing) => !editing)}>{isEditing ? "Close" : "Edit"}</button>
       </div>
@@ -4393,7 +4466,13 @@ function AccountScreen({
         <p>{isEntry ? "Create your profile, save matches, and keep every point synced." : "Manage your login, guest mode, and saved match identity."}</p>
       </header>
 
-      <article className="login-card">
+      <form
+        className="login-card"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void runAuth("sign-in");
+        }}
+      >
         {!isEntry && (
           <div className="account-summary">
             <span>{isRegistered ? "Registered account" : isGuest ? "Guest account" : "Signed out"}</span>
@@ -4401,24 +4480,40 @@ function AccountScreen({
             <p>{isGuest ? "Add an email and password to keep this guest profile." : isRegistered ? "Your matches are tied to this login." : "Sign in or create an account to sync matches."}</p>
           </div>
         )}
-        <label>
+        <label htmlFor="account-email">
           <span><Mail size={17} /> Email</span>
-          <input value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" type="email" />
+          <input
+            id="account-email"
+            name="email"
+            autoComplete="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            placeholder="you@example.com"
+            type="email"
+          />
         </label>
-        <label>
+        <label htmlFor="account-password">
           <span><Lock size={17} /> Password</span>
-          <input value={password} onChange={(event) => setPassword(event.target.value)} placeholder="6+ characters" type="password" />
+          <input
+            id="account-password"
+            name="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder="6+ characters"
+            type="password"
+          />
         </label>
         <div className="account-actions">
-          <button className="hero-action compact" disabled={Boolean(authAction)} onClick={() => runAuth("sign-in")}><LogIn size={18} /> {authAction === "sign-in" ? "Signing in..." : "Sign in"}</button>
-          <button className="ghost-button" disabled={Boolean(authAction)} onClick={() => runAuth("create")}>{authAction === "create" ? "Creating..." : createLabel}</button>
-          <button className="ghost-button" disabled={Boolean(authAction)} onClick={runPasswordReset}>{authAction === "reset" ? "Sending..." : "Forgot password"}</button>
-          <button className="ghost-button" disabled={Boolean(authAction)} onClick={runGuest}>{authAction === "guest" ? "Starting..." : "Continue as guest"}</button>
-          {!isEntry && <button className="ghost-button quiet" disabled={Boolean(authAction)} onClick={onSignOut}><LogOut size={18} /> Sign out</button>}
+          <button type="submit" className="hero-action compact" disabled={Boolean(authAction)}><LogIn size={18} /> {authAction === "sign-in" ? "Signing in..." : "Sign in"}</button>
+          <button type="button" className="ghost-button" disabled={Boolean(authAction)} onClick={() => runAuth("create")}>{authAction === "create" ? "Creating..." : createLabel}</button>
+          <button type="button" className="ghost-button" disabled={Boolean(authAction)} onClick={runPasswordReset}>{authAction === "reset" ? "Sending..." : "Forgot password"}</button>
+          <button type="button" className="ghost-button" disabled={Boolean(authAction)} onClick={runGuest}>{authAction === "guest" ? "Starting..." : "Continue as guest"}</button>
+          {!isEntry && <button type="button" className="ghost-button quiet" disabled={Boolean(authAction)} onClick={onSignOut}><LogOut size={18} /> Sign out</button>}
         </div>
         <p className="save-status">{formStatus}</p>
         <p className="auth-help">Created an account before? Use the same email with Sign in. If it says incorrect, use Forgot password.</p>
-      </article>
+      </form>
 
       {!isEntry && <button className="ghost-button" onClick={() => onNavigate("profile")}>Back to profile</button>}
     </section>
@@ -4427,11 +4522,13 @@ function AccountScreen({
 
 function AdminScreen({
   adminEmail,
+  adminUserId,
   featureFlags,
   onAction,
   onSaveFeatureFlags
 }: {
   adminEmail: string;
+  adminUserId?: string;
   featureFlags: AppFeatureFlags;
   onAction: (message: string) => void;
   onSaveFeatureFlags: (next: AppFeatureFlags) => Promise<void>;
@@ -4445,10 +4542,19 @@ function AdminScreen({
     setBannerDraft(featureFlags.announcementBanner || "");
   }, [featureFlags.announcementBanner]);
 
-  async function toggleFlag(key: keyof Omit<AppFeatureFlags, "announcementBanner" | "updatedAt" | "updatedBy">) {
+  async function toggleFlag(key: "aiCamera" | "aiAutoScore" | "liveFeedUrl" | "aiCoach" | "social" | "watchRemote" | "shareCards" | "voiceScoring") {
     setSavingFlags(true);
     try {
       await onSaveFeatureFlags({ ...featureFlags, [key]: !featureFlags[key] });
+    } finally {
+      setSavingFlags(false);
+    }
+  }
+
+  async function updateDefaultPlan(defaultPlan: PlanTier) {
+    setSavingFlags(true);
+    try {
+      await onSaveFeatureFlags({ ...featureFlags, defaultPlan });
     } finally {
       setSavingFlags(false);
     }
@@ -4576,7 +4682,10 @@ function AdminScreen({
     const nextProfile = normalizeProfileDraft(draft);
     setIsSaving(true);
     setStatus("Saving user profile...");
-    const result = await saveUserProfile(selectedProfile.userId, nextProfile);
+    const result = await saveUserProfile(selectedProfile.userId, nextProfile, {
+      isSelf: Boolean(adminUserId && selectedProfile.userId === adminUserId),
+      asAdmin: true
+    });
     const updatedProfile: AdminUserProfile = {
       ...nextProfile,
       userId: selectedProfile.userId,
@@ -4694,6 +4803,23 @@ function AdminScreen({
               </button>
             );
           })}
+        </div>
+
+        <div className="admin-default-plan-row">
+          <label htmlFor="admin-default-plan-select">
+            <strong>Default plan for unassigned / guest users</strong>
+            <small>Applies to users who don&apos;t have an explicit plan assigned yet</small>
+          </label>
+          <select
+            id="admin-default-plan-select"
+            value={featureFlags.defaultPlan ?? "elite"}
+            disabled={savingFlags}
+            onChange={(e) => updateDefaultPlan(e.target.value as PlanTier)}
+          >
+            <option value="elite">Elite (All features open)</option>
+            <option value="pro">Pro (AI Camera, Coach, Watch)</option>
+            <option value="free">Free (Core scoring &amp; social)</option>
+          </select>
         </div>
 
         <div className="admin-banner-editor">

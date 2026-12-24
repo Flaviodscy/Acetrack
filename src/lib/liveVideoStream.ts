@@ -1,3 +1,5 @@
+import { safeRandomId } from "./safeId";
+
 const DEFAULT_RTC_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: "stun:stun.l.google.com:19302" },
@@ -210,7 +212,7 @@ export function startLiveVideoReceiver(
   }
 
   let stopped = false;
-  const viewerId = crypto.randomUUID();
+  const viewerId = safeRandomId();
   let pc: RTCPeerConnection | undefined;
   let answerApplied = false;
   let pollTimer: number | undefined;

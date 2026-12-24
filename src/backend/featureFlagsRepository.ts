@@ -1,4 +1,5 @@
 import { getFirebaseDb } from "./firebaseClient";
+import type { PlanTier } from "../types/domain";
 
 export type AppFeatureFlags = {
   aiCamera: boolean;
@@ -9,6 +10,7 @@ export type AppFeatureFlags = {
   watchRemote: boolean;
   shareCards: boolean;
   voiceScoring: boolean;
+  defaultPlan: PlanTier;
   announcementBanner: string;
   updatedAt?: string;
   updatedBy?: string;
@@ -23,6 +25,7 @@ export const DEFAULT_FEATURE_FLAGS: AppFeatureFlags = {
   watchRemote: true,
   shareCards: true,
   voiceScoring: true,
+  defaultPlan: "elite",
   announcementBanner: ""
 };
 
