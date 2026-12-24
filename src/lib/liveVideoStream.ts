@@ -1,4 +1,5 @@
 import { safeRandomId } from "./safeId";
+import { getFirebaseDb } from "../backend/firebaseClient";
 
 const DEFAULT_RTC_CONFIG: RTCConfiguration = {
   iceServers: [
@@ -59,7 +60,70 @@ async function postSignal(action: "rtc-offer" | "rtc-answer", id: string, viewer
       body: JSON.stringify({ action, id, viewerId, sdp })
     });
   } catch {
-    // Ignore network errors; BroadcastChannel also relays locally
+    // Ignore network errors; BroadcastChannel & Firestore also relay signaling
+  }
+}
+
+async function postFirestoreOffer(broadcastId: string, viewerId: string, sdp: RTCSessionDescriptionInit) {
+  try {
+    const db = await getFirebaseDb();
+    if (!db) return;
+    const { doc, setDoc } = await import("firebase/firestore");
+    await setDoc(doc(db, "liveBroadcasts", broadcastId, "rtcOffers", viewerId), {
+      viewerId,
+      sdp: { type: sdp.type, sdp: sdp.sdp || "" },
+      createdAt: Date.now()
+    });
+  } catch {
+    // Ignore when offline or Firestore rules disallow
+  }
+}
+
+async function pollFirestoreOffers(
+  broadcastId: string
+): Promise<Array<{ viewerId: string; sdp: RTCSessionDescriptionInit }>> {
+  try {
+    const db = await getFirebaseDb();
+    if (!db) return [];
+    const { collection, getDocs } = await import("firebase/firestore");
+    const snap = await getDocs(collection(db, "liveBroadcasts", broadcastId, "rtcOffers"));
+    return snap.docs
+      .map((d) => d.data() as { viewerId?: string; sdp?: RTCSessionDescriptionInit })
+      .filter((d): d is { viewerId: string; sdp: RTCSessionDescriptionInit } => Boolean(d.viewerId && d.sdp?.sdp));
+  } catch {
+    return [];
+  }
+}
+
+async function postFirestoreAnswer(broadcastId: string, viewerId: string, sdp: RTCSessionDescriptionInit) {
+  try {
+    const db = await getFirebaseDb();
+    if (!db) return;
+    const { doc, setDoc } = await import("firebase/firestore");
+    await setDoc(doc(db, "liveBroadcasts", broadcastId, "rtcAnswers", viewerId), {
+      viewerId,
+      sdp: { type: sdp.type, sdp: sdp.sdp || "" },
+      createdAt: Date.now()
+    });
+  } catch {
+    // Ignore when offline or unauthenticated
+  }
+}
+
+async function pollFirestoreAnswer(
+  broadcastId: string,
+  viewerId: string
+): Promise<RTCSessionDescriptionInit | undefined> {
+  try {
+    const db = await getFirebaseDb();
+    if (!db) return undefined;
+    const { doc, getDoc } = await import("firebase/firestore");
+    const snap = await getDoc(doc(db, "liveBroadcasts", broadcastId, "rtcAnswers", viewerId));
+    if (!snap.exists()) return undefined;
+    const data = snap.data() as { sdp?: RTCSessionDescriptionInit };
+    return data?.sdp?.sdp ? data.sdp : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -137,7 +201,10 @@ export function startLiveVideoBroadcaster(
         viewerId,
         sdp: localSdp
       } satisfies SignalEnvelope);
-      await postSignal("rtc-answer", broadcastId, viewerId, localSdp);
+      await Promise.allSettled([
+        postSignal("rtc-answer", broadcastId, viewerId, localSdp),
+        postFirestoreAnswer(broadcastId, viewerId, localSdp)
+      ]);
     } catch {
       pc.close();
       peers.delete(viewerId);
@@ -149,12 +216,21 @@ export function startLiveVideoBroadcaster(
     const stream = currentStream ?? getStream();
     if (!stream) return;
     try {
-      const res = await fetch(`/api/live-broadcast?id=${encodeURIComponent(broadcastId)}&rtc=offers`, {
-        cache: "no-store"
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as { offers?: Array<{ viewerId: string; sdp: RTCSessionDescriptionInit }> };
-      for (const offer of data.offers ?? []) {
+      const [relayOffers, firestoreOffers] = await Promise.all([
+        fetch(`/api/live-broadcast?id=${encodeURIComponent(broadcastId)}&rtc=offers`, {
+          cache: "no-store"
+        })
+          .then(async (res) => {
+            if (!res.ok) return [];
+            const data = (await res.json()) as {
+              offers?: Array<{ viewerId: string; sdp: RTCSessionDescriptionInit }>;
+            };
+            return data.offers ?? [];
+          })
+          .catch(() => []),
+        pollFirestoreOffers(broadcastId)
+      ]);
+      for (const offer of [...relayOffers, ...firestoreOffers]) {
         await handleOffer(offer.viewerId, offer.sdp);
       }
     } catch {
@@ -291,7 +367,10 @@ export function startLiveVideoReceiver(
         viewerId,
         sdp: localSdp
       } satisfies SignalEnvelope);
-      await postSignal("rtc-offer", broadcastId, viewerId, localSdp);
+      await Promise.allSettled([
+        postSignal("rtc-offer", broadcastId, viewerId, localSdp),
+        postFirestoreOffer(broadcastId, viewerId, localSdp)
+      ]);
     } catch {
       callbacks.onStatus("waiting");
     }
@@ -302,14 +381,22 @@ export function startLiveVideoReceiver(
   pollTimer = window.setInterval(async () => {
     if (stopped || answerApplied) return;
     try {
-      const res = await fetch(
-        `/api/live-broadcast?id=${encodeURIComponent(broadcastId)}&rtc=answer&viewerId=${encodeURIComponent(viewerId)}`,
-        { cache: "no-store" }
-      );
-      if (!res.ok) return;
-      const data = (await res.json()) as { answer?: { sdp: RTCSessionDescriptionInit } | null };
-      if (data.answer?.sdp) {
-        await applyAnswer(data.answer.sdp);
+      const [relayAnswer, firestoreAnswer] = await Promise.all([
+        fetch(
+          `/api/live-broadcast?id=${encodeURIComponent(broadcastId)}&rtc=answer&viewerId=${encodeURIComponent(viewerId)}`,
+          { cache: "no-store" }
+        )
+          .then(async (res) => {
+            if (!res.ok) return undefined;
+            const data = (await res.json()) as { answer?: { sdp: RTCSessionDescriptionInit } | null };
+            return data.answer?.sdp;
+          })
+          .catch(() => undefined),
+        pollFirestoreAnswer(broadcastId, viewerId)
+      ]);
+      const nextAnswer = relayAnswer ?? firestoreAnswer;
+      if (nextAnswer) {
+        await applyAnswer(nextAnswer);
       }
     } catch {
       // Ignore transient poll errors

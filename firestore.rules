@@ -67,8 +67,17 @@ rules_version = '2';
 //
 // Subcollection: matchRemotes/{sessionId}/commands/{commandId}
 //   - sessionId, token, createdAt: string
-//   - type: "aceA" | "aceB" | "end" | "pointA" | "pointB" | "undo"
+//   - type: "aceA" | "aceB" | "end" | "pointA" | "pointB" | "undo" | "flipLast"
+//         | "setAiCamera" | "setAutoScore" | "setVoiceCalls" | "setDoubles"
+//         | "swapSides" | "setLocked" | "resetCorners" | "setCorners" | "nudgeCorner"
+//   - payload: map (optional)
 //   - handled: bool (optional), handledAt: string (optional)
+//
+// Collection: remotePairCodes/{pairCode}
+//   - pairCode: string (matches doc ID, e.g. 6-digit code)
+//   - ownerUserId: string (immutable owner UID)
+//   - sessionId, token: string (or pairing metadata; redeemed via exact get)
+//   - createdAt, expiresAt: string / timestamp (optional)
 //
 // Collection: tournaments/{tourneyId}
 //   - name: string (required)
@@ -94,6 +103,17 @@ rules_version = '2';
 //   - announcementBanner: string
 //   - updatedAt: string (optional, ISO 8601)
 //   - updatedBy: string (optional)
+//
+// Collection: liveBroadcasts/{broadcastId}
+//   - ownerUserId: string (immutable owner UID)
+//   - Public get by unguessable broadcastId; owner/admin list
+//
+// Subcollection: liveBroadcasts/{broadcastId}/rtcOffers/{viewerId}
+//   - viewerId: string (matches doc ID)
+//   - WebRTC SDP offer / ICE signaling fields
+//
+// Subcollection: liveBroadcasts/{broadcastId}/rtcAnswers/{viewerId}
+//   - WebRTC SDP answer / ICE signaling fields (written by broadcast owner)
 //
 // ===============================================================
 
@@ -219,12 +239,15 @@ service cloud.firestore {
     }
 
     // ===============================================================
-    // Watch / Remote Scoring (preserved from 9f787da^)
+    // Watch / Remote Scoring & High-Tripod Remote Control
     // ===============================================================
 
     match /matchRemotes/{sessionId} {
-      allow read, update, delete: if isOwner(resource.data.ownerUserId) || isAdmin();
+      allow get, delete: if isOwner(resource.data.ownerUserId) || isAdmin();
       allow create: if isOwner(request.resource.data.ownerUserId);
+      allow update: if isAdmin()
+        || (isOwner(resource.data.ownerUserId)
+          && request.resource.data.ownerUserId == resource.data.ownerUserId);
 
       match /commands/{commandId} {
         function remoteSession() {
@@ -233,10 +256,31 @@ service cloud.firestore {
 
         allow create: if request.resource.data.sessionId == sessionId
           && request.resource.data.token == remoteSession().token
-          && request.resource.data.type in ["aceA", "aceB", "end", "pointA", "pointB", "undo"];
+          && request.resource.data.type in [
+            "aceA", "aceB", "end", "pointA", "pointB", "undo",
+            "flipLast", "setAiCamera", "setAutoScore", "setVoiceCalls",
+            "setDoubles", "swapSides", "setLocked",
+            "resetCorners", "setCorners", "nudgeCorner"
+          ]
+          && (!("payload" in request.resource.data) || request.resource.data.payload is map);
         allow read, update, delete: if isAdmin()
           || (request.auth != null && remoteSession().ownerUserId == request.auth.uid);
       }
+    }
+
+    match /remotePairCodes/{pairCode} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerUserId == request.auth.uid
+        && request.resource.data.pairCode == pairCode;
+      allow update: if isAdmin()
+        || (isAuthenticated()
+          && resource.data.ownerUserId == request.auth.uid
+          && request.resource.data.ownerUserId == request.auth.uid
+          && request.resource.data.pairCode == pairCode);
+      allow delete: if isAdmin()
+        || (isAuthenticated() && resource.data.ownerUserId == request.auth.uid);
     }
 
     // ===============================================================
@@ -275,6 +319,20 @@ service cloud.firestore {
         && request.resource.data.ownerUserId == resource.data.ownerUserId;
       allow delete: if isAuthenticated()
         && resource.data.ownerUserId == request.auth.uid;
+
+      // Cross-device WebRTC signaling subcollections
+      match /rtcOffers/{viewerId} {
+        allow get, list: if true;
+        allow create, update: if request.resource.data.viewerId == viewerId;
+        allow delete: if isAuthenticated();
+      }
+
+      match /rtcAnswers/{viewerId} {
+        allow get: if true;
+        allow list: if false;
+        allow create, update, delete: if isAuthenticated()
+          && get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.ownerUserId == request.auth.uid;
+      }
     }
 
     // ===============================================================

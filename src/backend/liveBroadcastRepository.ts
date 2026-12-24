@@ -19,6 +19,11 @@ export type LiveAiBounce = {
   marginCm: number;
 };
 
+export type LiveAiCorner = {
+  x: number;
+  y: number;
+};
+
 export type LiveAiTelemetry = {
   active: boolean;
   autoScore: boolean;
@@ -28,6 +33,11 @@ export type LiveAiTelemetry = {
   shotCount?: number;
   speedKmh?: number;
   bounces?: LiveAiBounce[];
+  corners?: [LiveAiCorner, LiveAiCorner, LiveAiCorner, LiveAiCorner];
+  isLocked?: boolean;
+  farSidePlayer?: 0 | 1;
+  voiceCalls?: boolean;
+  cameraPhase?: string;
 };
 
 export type LiveBroadcast = {
@@ -109,7 +119,8 @@ export function encodeBroadcastSnapshot(broadcast: LiveBroadcast): string {
     aiTelemetry: broadcast.aiTelemetry
       ? {
           ...broadcast.aiTelemetry,
-          bounces: broadcast.aiTelemetry.bounces?.slice(-8)
+          bounces: broadcast.aiTelemetry.bounces?.slice(-8),
+          corners: undefined
         }
       : undefined
   };

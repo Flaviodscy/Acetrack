@@ -1,7 +1,9 @@
 const MAX_BROADCASTS = 250;
 const TTL_MS = 24 * 60 * 60 * 1000;
+const REMOTE_TTL_MS = 2 * 60 * 60 * 1000;
+const MAX_REMOTE_COMMANDS = 100;
 const RATE_WINDOW_MS = 60 * 1000;
-const RATE_LIMIT_POSTS = 180;
+const RATE_LIMIT_POSTS = 240;
 
 function getStore() {
   if (!globalThis.__acetrackLiveBroadcasts) {
@@ -15,6 +17,24 @@ function getRtcStore() {
     globalThis.__acetrackLiveRtc = new Map();
   }
   return globalThis.__acetrackLiveRtc;
+}
+
+function getRemoteStore() {
+  if (!globalThis.__acetrackRemoteSessions) {
+    globalThis.__acetrackRemoteSessions = new Map();
+  }
+  return globalThis.__acetrackRemoteSessions;
+}
+
+function getPairCodeStore() {
+  if (!globalThis.__acetrackPairCodes) {
+    globalThis.__acetrackPairCodes = new Map();
+  }
+  return globalThis.__acetrackPairCodes;
+}
+
+function normalizeCode(raw) {
+  return String(raw || "").replace(/\D+/g, "").slice(0, 6);
 }
 
 function getRateStore() {
@@ -40,7 +60,7 @@ function checkRateLimit(req) {
   return entry.count <= RATE_LIMIT_POSTS;
 }
 
-function pruneStore(store, rtcStore) {
+function pruneStore(store, rtcStore, remoteStore, pairCodeStore) {
   const now = Date.now();
   for (const [key, entry] of store.entries()) {
     if (now - entry.savedAt > TTL_MS) {
@@ -53,6 +73,14 @@ function pruneStore(store, rtcStore) {
     if (!oldestKey) break;
     store.delete(oldestKey);
     rtcStore.delete(oldestKey);
+  }
+  for (const [sessionId, session] of remoteStore.entries()) {
+    if (now - session.savedAt > REMOTE_TTL_MS) {
+      if (session.pairCode && pairCodeStore.get(session.pairCode) === sessionId) {
+        pairCodeStore.delete(session.pairCode);
+      }
+      remoteStore.delete(sessionId);
+    }
   }
 }
 
@@ -90,11 +118,66 @@ export default async function handler(req, res) {
 
   const store = getStore();
   const rtcStore = getRtcStore();
-  pruneStore(store, rtcStore);
+  const remoteStore = getRemoteStore();
+  const pairCodeStore = getPairCodeStore();
+  pruneStore(store, rtcStore, remoteStore, pairCodeStore);
 
   const urlObj = new URL(req.url || "/", "http://localhost");
 
   if (req.method === "GET") {
+    const rawPairCode = typeof req.query?.pairCode === "string"
+      ? req.query.pairCode
+      : urlObj.searchParams.get("pairCode") || "";
+    if (rawPairCode) {
+      const code = normalizeCode(rawPairCode);
+      const sessionId = code.length === 6 ? pairCodeStore.get(code) : undefined;
+      const session = sessionId ? remoteStore.get(sessionId) : undefined;
+      if (!session) {
+        res.statusCode = 404;
+        res.end(JSON.stringify({ error: "Code not found or expired" }));
+        return;
+      }
+      res.statusCode = 200;
+      res.end(JSON.stringify({
+        session: {
+          id: session.id,
+          token: session.token,
+          broadcastId: session.broadcastId,
+          players: session.players,
+          pairCode: session.pairCode
+        }
+      }));
+      return;
+    }
+
+    const remoteSessionId = typeof req.query?.remoteSession === "string"
+      ? req.query.remoteSession.trim()
+      : urlObj.searchParams.get("remoteSession")?.trim() || "";
+    if (remoteSessionId) {
+      const token = typeof req.query?.token === "string"
+        ? req.query.token.trim()
+        : urlObj.searchParams.get("token")?.trim() || "";
+      const sinceRaw = typeof req.query?.since === "string"
+        ? req.query.since
+        : urlObj.searchParams.get("since") || "0";
+      const sinceMs = Number(sinceRaw) || 0;
+      const session = remoteStore.get(remoteSessionId);
+      if (!session) {
+        res.statusCode = 404;
+        res.end(JSON.stringify({ error: "Remote session not found" }));
+        return;
+      }
+      if (!token || session.token !== token) {
+        res.statusCode = 403;
+        res.end(JSON.stringify({ error: "Forbidden: invalid remote token" }));
+        return;
+      }
+      const commands = session.commands.filter((cmd) => (cmd.createdAtMs || 0) > sinceMs);
+      res.statusCode = 200;
+      res.end(JSON.stringify({ commands }));
+      return;
+    }
+
     const id = typeof req.query?.id === "string"
       ? req.query.id.trim()
       : urlObj.searchParams.get("id")?.trim() || "";
@@ -144,6 +227,80 @@ export default async function handler(req, res) {
     if (!payload || typeof payload !== "object") {
       res.statusCode = 400;
       res.end(JSON.stringify({ error: "Invalid JSON payload" }));
+      return;
+    }
+
+    if (payload.action === "remote-init") {
+      const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
+      const token = typeof payload.token === "string" ? payload.token.trim() : "";
+      const pairCode = normalizeCode(payload.pairCode);
+      const broadcastId = typeof payload.broadcastId === "string" && payload.broadcastId.trim()
+        ? payload.broadcastId.trim()
+        : undefined;
+      const players = Array.isArray(payload.players) && payload.players.length === 2
+        ? [String(payload.players[0] || "Player 1"), String(payload.players[1] || "Player 2")]
+        : ["Player 1", "Player 2"];
+      if (!sessionId || !token) {
+        res.statusCode = 400;
+        res.end(JSON.stringify({ error: "Missing remote session fields" }));
+        return;
+      }
+      const existingSession = remoteStore.get(sessionId);
+      if (existingSession && existingSession.token !== token) {
+        res.statusCode = 403;
+        res.end(JSON.stringify({ error: "Forbidden: invalid remote session token" }));
+        return;
+      }
+      const nextPairCode = pairCode.length === 6 ? pairCode : existingSession?.pairCode || "";
+      remoteStore.set(sessionId, {
+        id: sessionId,
+        token,
+        pairCode: nextPairCode,
+        broadcastId: broadcastId ?? existingSession?.broadcastId,
+        players,
+        commands: existingSession?.commands || [],
+        savedAt: Date.now()
+      });
+      if (nextPairCode.length === 6) {
+        pairCodeStore.set(nextPairCode, sessionId);
+      }
+      res.statusCode = 200;
+      res.end(JSON.stringify({ ok: true, sessionId, pairCode: nextPairCode }));
+      return;
+    }
+
+    if (payload.action === "remote-cmd") {
+      const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
+      const token = typeof payload.token === "string" ? payload.token.trim() : "";
+      const command = payload.command && typeof payload.command === "object" ? payload.command : null;
+      if (!sessionId || !token || !command || typeof command.type !== "string") {
+        res.statusCode = 400;
+        res.end(JSON.stringify({ error: "Missing remote command fields" }));
+        return;
+      }
+      const session = remoteStore.get(sessionId);
+      if (!session) {
+        res.statusCode = 404;
+        res.end(JSON.stringify({ error: "Remote session not found" }));
+        return;
+      }
+      if (session.token !== token) {
+        res.statusCode = 403;
+        res.end(JSON.stringify({ error: "Forbidden: invalid remote token" }));
+        return;
+      }
+      session.commands.push({
+        ...command,
+        sessionId,
+        token,
+        createdAtMs: Date.now()
+      });
+      if (session.commands.length > MAX_REMOTE_COMMANDS) {
+        session.commands.splice(0, session.commands.length - MAX_REMOTE_COMMANDS);
+      }
+      session.savedAt = Date.now();
+      res.statusCode = 200;
+      res.end(JSON.stringify({ ok: true }));
       return;
     }
 

@@ -36,6 +36,7 @@ import {
   Send,
   Share2,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Star,
   Target,
@@ -64,12 +65,13 @@ import {
 import { getBackendMode, listUserMatchRecords, saveMatchRecords } from "./backend/matchRepository";
 import {
   createMatchRemoteSession,
+  formatPairCode,
   markMatchRemoteCommandHandled,
-  sendMatchRemoteCommand,
   subscribeToMatchRemoteCommands,
+  updateMatchRemoteBroadcast,
   type MatchRemoteCommand,
-  type MatchRemoteCommandType,
-  type MatchRemoteSession
+  type MatchRemoteSession,
+  type RedeemedRemoteSession
 } from "./backend/matchRemoteRepository";
 import { listPlayerLocations, savePlayerLocation, subscribeToPlayerLocations, toNearbyPlayers } from "./backend/nearbyRepository";
 import { publishPlayerDirectoryProfile, searchPlayerDirectoryProfiles, type PlayerDirectoryProfile } from "./backend/playerDirectoryRepository";
@@ -130,6 +132,8 @@ import { AiCompanionChat } from "./components/AiCompanionChat";
 import { CameraClipsSection } from "./components/CameraClipsSection";
 import { LiveSpectatorScreen } from "./components/LiveSpectatorScreen";
 import { LiveStatsCard } from "./components/LiveStatsCard";
+import { RemoteControlScreen } from "./components/RemoteControlScreen";
+import { TripodPairingModal } from "./components/TripodPairingModal";
 import { startLiveVideoBroadcaster } from "./lib/liveVideoStream";
 import { listClips } from "./lib/clipStore";
 import type { CompanionActionType } from "./lib/aiCompanion";
@@ -159,6 +163,7 @@ type PointTag = {
   acePlayer?: 0 | 1;
   winnerPlayer?: 0 | 1;
   errorPlayer?: 0 | 1;
+  scorer?: 0 | 1;
   shot?: string;
   source?: "remote" | "tap" | "voice" | "ai";
 };
@@ -200,6 +205,8 @@ type RemoteRouteParams = {
   players: [string, string];
   sessionId: string;
   token: string;
+  broadcastId?: string;
+  pairCode?: string;
 };
 
 const ADMIN_EMAIL = "gorodscyflavio@gmail.com";
@@ -281,7 +288,10 @@ export default function App() {
   const [voiceStatus, setVoiceStatus] = useState("Voice ready");
   const [voicePrompt, setVoicePrompt] = useState<VoicePrompt | undefined>();
   const [remoteSession, setRemoteSession] = usePersistentState<MatchRemoteSession | undefined>("acetrack:match-remote-session", undefined);
-  const [remoteStatus, setRemoteStatus] = useState("Watch remote starts after the match begins.");
+  const [remoteStatus, setRemoteStatus] = useState("Pair a 2nd phone or Apple Watch to align lines & score remotely.");
+  const [tripodModalMode, setTripodModalMode] = useState<"host" | "join" | undefined>();
+  const [activeRemoteParams, setActiveRemoteParams] = useState<RemoteRouteParams | undefined>(() => getRemoteRouteParams());
+  const [remoteAiCommandEvent, setRemoteAiCommandEvent] = useState<{ seq: number; command: MatchRemoteCommand } | undefined>();
   const [showWatchSimulator, setShowWatchSimulator] = useState(false);
   const [activePokeAnimation, setActivePokeAnimation] = useState<string | null>(null);
   const [lastAnimatedActionId, setLastAnimatedActionId] = useState("");
@@ -314,8 +324,8 @@ export default function App() {
       .then((list) => setCameraClipCount(list.length))
       .catch(() => setCameraClipCount(0));
   }, [clipsVersion]);
-  const remoteParams = useMemo(() => getRemoteRouteParams(), []);
   const watchId = useMemo(() => getWatchParam(), []);
+  const remoteSeqRef = useRef(0);
   const hydratedUserRef = useRef<string | undefined>(undefined);
   const handledRemoteCommandIdsRef = useRef(new Set<string>());
   const matchRef = useRef(match);
@@ -412,17 +422,23 @@ export default function App() {
 
     let isActive = true;
     let unsubscribe = () => {};
-    setRemoteStatus("Connecting watch remote...");
+    setRemoteStatus(`Tripod code ${formatPairCode(remoteSession.pairCode)} · Connecting remote…`);
 
-    subscribeToMatchRemoteCommands(remoteSession.id, async (command) => {
-      if (!isActive || command.handled || command.token !== remoteSession.token || handledRemoteCommandIdsRef.current.has(command.id)) return;
+    subscribeToMatchRemoteCommands(
+      remoteSession,
+      async (command) => {
+        if (!isActive || command.handled || command.token !== remoteSession.token || handledRemoteCommandIdsRef.current.has(command.id)) return;
 
-      handledRemoteCommandIdsRef.current.add(command.id);
-      handleRemoteCommand(command);
-      await markMatchRemoteCommandHandled(remoteSession.id, command.id).catch((error) => {
-        console.warn("Could not mark watch command handled.", error);
-      });
-    })
+        handledRemoteCommandIdsRef.current.add(command.id);
+        handleRemoteCommand(command);
+        await markMatchRemoteCommandHandled(remoteSession.id, command.id).catch((error) => {
+          console.warn("Could not mark remote command handled.", error);
+        });
+      },
+      () => {
+        // Relay & BroadcastChannel keep remote connected even if Firestore offline
+      }
+    )
       .then((nextUnsubscribe) => {
         if (!isActive) {
           nextUnsubscribe();
@@ -430,10 +446,10 @@ export default function App() {
         }
 
         unsubscribe = nextUnsubscribe;
-        setRemoteStatus("Watch remote connected.");
+        setRemoteStatus(`Ready · Code ${formatPairCode(remoteSession.pairCode)}`);
       })
       .catch((error) => {
-        console.warn("Watch remote listener failed.", error);
+        console.warn("Remote listener failed.", error);
         setRemoteStatus(getRemoteErrorMessage(error));
       });
 
@@ -442,6 +458,13 @@ export default function App() {
       unsubscribe();
     };
   }, [matchMode, remoteSession, screen]);
+
+  useEffect(() => {
+    if (!remoteSession || !liveBroadcastId || remoteSession.broadcastId === liveBroadcastId) return;
+    void updateMatchRemoteBroadcast(remoteSession, liveBroadcastId).then((updated) => {
+      setRemoteSession(updated);
+    });
+  }, [liveBroadcastId, remoteSession, setRemoteSession]);
 
   useEffect(() => {
     if (incomingActions.length > 0) {
@@ -665,6 +688,7 @@ export default function App() {
     setMatch(next);
     const pointTag: PointTag = {
       ...tag,
+      scorer: player,
       acePlayer: tag.acePlayer ?? (activePendingAce === player ? player : undefined),
       shot: tag.shot ?? activePendingShotTag,
       source: tag.source ?? (activePendingAce === player || activePendingShotTag ? "tap" : undefined)
@@ -777,38 +801,80 @@ export default function App() {
 
     if (command.type === "pointA") {
       addPoint(0, { source: "remote" });
-      setVoiceStatus(`Watch: point ${activePlayers[0]}`);
+      setVoiceStatus(`Remote: point ${activePlayers[0]}`);
       return;
     }
 
     if (command.type === "pointB") {
       addPoint(1, { source: "remote" });
-      setVoiceStatus(`Watch: point ${activePlayers[1]}`);
+      setVoiceStatus(`Remote: point ${activePlayers[1]}`);
       return;
     }
 
     if (command.type === "aceA") {
       addPoint(0, { acePlayer: 0, shot: "Ace", source: "remote" });
-      setVoiceStatus(`Watch: ace ${activePlayers[0]}`);
+      setVoiceStatus(`Remote: ace ${activePlayers[0]}`);
       showMessage(`Ace recorded for ${activePlayers[0]}`);
       return;
     }
 
     if (command.type === "aceB") {
       addPoint(1, { acePlayer: 1, shot: "Ace", source: "remote" });
-      setVoiceStatus(`Watch: ace ${activePlayers[1]}`);
+      setVoiceStatus(`Remote: ace ${activePlayers[1]}`);
       showMessage(`Ace recorded for ${activePlayers[1]}`);
+      return;
+    }
+
+    if (command.type === "flipLast") {
+      const lastScorer = pointTagsRef.current.at(-1)?.scorer;
+      if (lastScorer !== undefined) {
+        undoMatchAction();
+        addPoint(lastScorer === 0 ? 1 : 0, { source: "remote" });
+        setVoiceStatus(`Remote: flipped call to ${activePlayers[lastScorer === 0 ? 1 : 0]}`);
+        showMessage(`Call flipped to ${activePlayers[lastScorer === 0 ? 1 : 0]}`);
+      } else {
+        showMessage("No previous point to flip");
+      }
       return;
     }
 
     if (command.type === "undo") {
       undoMatchAction();
-      setVoiceStatus("Watch: undo");
+      setVoiceStatus("Remote: undo");
+      return;
+    }
+
+    if (command.type === "setAiCamera") {
+      const nextOn = Boolean(command.payload?.enabled);
+      setShowAiCamera(nextOn);
+      setVoiceStatus(nextOn ? "Remote: AI Camera ON" : "Remote: AI Camera OFF");
+      showMessage(nextOn ? "Tripod AI Camera turned ON remotely" : "Tripod AI Camera turned OFF");
+      return;
+    }
+
+    if (
+      command.type === "setAutoScore" ||
+      command.type === "setVoiceCalls" ||
+      command.type === "setDoubles" ||
+      command.type === "swapSides" ||
+      command.type === "setLocked" ||
+      command.type === "resetCorners" ||
+      command.type === "setCorners" ||
+      command.type === "nudgeCorner"
+    ) {
+      setShowAiCamera(true);
+      remoteSeqRef.current += 1;
+      setRemoteAiCommandEvent({ seq: remoteSeqRef.current, command });
+      if (command.type === "setLocked") {
+        showMessage(command.payload?.enabled ? "Court locked from remote" : "Court unlocked from remote");
+      } else if (command.type === "setAutoScore") {
+        showMessage(`AI Live Score ${command.payload?.enabled ? "ON" : "OFF"} (remote)`);
+      }
       return;
     }
 
     playUiSound("end", matchOptionsRef.current.soundEnabled);
-    setVoiceStatus("Watch: match ended");
+    setVoiceStatus("Remote: match ended");
     setScreen("complete");
   }
 
@@ -1268,50 +1334,165 @@ export default function App() {
     }
   }
 
-  async function createRemoteSessionForMatch(nextMatch: MatchState) {
+  async function createRemoteSessionForMatch(nextMatch: MatchState, existingBroadcastId?: string) {
     try {
-      const activeUser = appUser ?? await getCurrentAppUser();
-      setAppUser(activeUser);
-      if (activeUser.mode !== "firebase") {
-        setRemoteStatus("Watch remote needs a Firebase sign-in so your watch can talk to this phone.");
-        return;
-      }
-
-      const session = await createMatchRemoteSession(activeUser.id, nextMatch.players);
-      if (!session) {
-        setRemoteStatus("Watch remote needs Firebase.");
-        return;
-      }
-
+      const activeUser = appUser ?? await getCurrentAppUser().catch(() => undefined);
+      if (activeUser) setAppUser(activeUser);
+      const ownerId = activeUser?.id || "guest";
+      const bId = existingBroadcastId || liveBroadcastId || undefined;
+      const session = await createMatchRemoteSession(ownerId, nextMatch.players, bId);
       setRemoteSession(session);
-      setRemoteStatus("Watch remote ready. Open or share it to Apple Watch.");
+      setRemoteStatus(`Ready · Code ${formatPairCode(session.pairCode)}`);
+      return session;
     } catch (error) {
-      console.warn("Could not create watch remote.", error);
+      console.warn("Could not create tripod remote.", error);
       setRemoteStatus(getRemoteErrorMessage(error));
+      return undefined;
+    }
+  }
+
+  async function ensureLiveBroadcastForTripod(targetMatch: MatchState): Promise<string> {
+    if (liveBroadcastId) return liveBroadcastId;
+    try {
+      const activeUser = appUser ?? await getCurrentAppUser().catch(() => undefined);
+      if (activeUser) setAppUser(activeUser);
+      const ownerId = activeUser?.id || "guest";
+      const { id, broadcast } = await startLiveBroadcast(ownerId, targetMatch.players, {
+        pointDisplay: getPointDisplay(targetMatch),
+        sets: getCompletedSets(targetMatch),
+        currentGames: targetMatch.currentSet.games,
+        server: targetMatch.server,
+        tiebreak: targetMatch.tiebreak,
+        winner: targetMatch.winner,
+        status: targetMatch.winner !== undefined ? "finished" : "live",
+        elapsedLabel: elapsedMatchTime,
+        stats: getLiveStats(targetMatch, matchStats),
+        playByPlay: livePlayByPlay.slice(0, 10),
+        aiTelemetry: liveAiTelemetry,
+        streamUrl: liveStreamUrl,
+        videoActive: Boolean(liveVideoStreamRef.current || liveStreamUrl)
+      });
+      setLiveBroadcastId(id);
+      setLiveBroadcastSnapshot(broadcast);
+      return id;
+    } catch {
+      return "";
+    }
+  }
+
+  async function startHighTripodSetup(optionsOverride?: MatchOptions) {
+    let targetMatch = matchRef.current;
+    if (matchMode !== "playing") {
+      const opts = optionsOverride ?? matchOptions;
+      const normalizedOptions = normalizeMatchOptions({
+        ...opts,
+        sideUserIds: [opts.sideUserIds?.[0] || appUser?.id || "", opts.sideUserIds?.[1] || ""]
+      }, profile.name);
+      targetMatch = createMatch(getMatchSideNames(normalizedOptions));
+      targetMatch.server = getInitialServerSide(normalizedOptions);
+      resetRemoteScoring("Preparing high-tripod remote…");
+      setCurrentMatchId(safeRandomId());
+      matchRef.current = targetMatch;
+      matchOptionsRef.current = normalizedOptions;
+      setMatchOptions(normalizedOptions);
+      setMatch(targetMatch);
+      setMatchStartedAt(Date.now());
+      setMatchStats(emptyMatchStats);
+      setLivePlayByPlay([]);
+      setLiveBroadcastSnapshot(undefined);
+      pointTagsRef.current = [];
+      setPointTags([]);
+      clearPendingScoringTags();
+      setSkillFeedback({});
+      setOpponentSkillFeedback({});
+      setMatchMode("playing");
+      setSaveStatus("");
+      setScreen("live");
+      playUiSound("start", normalizedOptions.soundEnabled);
+    }
+
+    if (effectiveFlags.aiCamera) {
+      setShowAiCamera(true);
+    }
+
+    setTripodModalMode("host");
+    const bId = await ensureLiveBroadcastForTripod(targetMatch);
+    if (!remoteSession || matchMode !== "playing") {
+      await createRemoteSessionForMatch(targetMatch, bId || undefined);
+    } else if (bId && remoteSession.broadcastId !== bId) {
+      const updated = await updateMatchRemoteBroadcast(remoteSession, bId);
+      setRemoteSession(updated);
+    }
+  }
+
+  function handlePairedAsRemote(session: RedeemedRemoteSession) {
+    const params: RemoteRouteParams = {
+      sessionId: session.sessionId,
+      token: session.token,
+      players: session.players,
+      broadcastId: session.broadcastId,
+      pairCode: session.pairCode
+    };
+    setTripodModalMode(undefined);
+    setActiveRemoteParams(params);
+    try {
+      const url = new URL(window.location.href);
+      url.search = "";
+      url.searchParams.set("remote", params.sessionId);
+      url.searchParams.set("token", params.token);
+      url.searchParams.set("a", params.players[0]);
+      url.searchParams.set("b", params.players[1]);
+      if (params.broadcastId) url.searchParams.set("feed", params.broadcastId);
+      if (params.pairCode) url.searchParams.set("code", params.pairCode);
+      window.history.replaceState({}, "", url.toString());
+    } catch {
+      // Ignore history errors
+    }
+  }
+
+  function exitRemoteController() {
+    setActiveRemoteParams(undefined);
+    try {
+      const url = new URL(window.location.href);
+      url.search = "";
+      window.history.replaceState({}, "", url.toString());
+    } catch {
+      // Ignore history errors
     }
   }
 
   async function shareRemoteLink() {
     if (!remoteSession) {
-      showMessage("Start the match first to create the watch remote");
+      showMessage("Start the match first to create the tripod remote");
       return;
     }
 
-    const url = getRemoteScoringUrl(remoteSession);
+    const url = getRemoteScoringUrl({ ...remoteSession, broadcastId: remoteSession.broadcastId || liveBroadcastId || undefined });
     try {
       if (navigator.share) {
         await navigator.share({
-          title: "AceTrack Watch Remote",
-          text: "Open this on Apple Watch to score the match from your wrist.",
+          title: "AceTrack Tripod Remote",
+          text: `Open this on your 2nd phone or Apple Watch (or use code ${formatPairCode(remoteSession.pairCode)}).`,
           url
         });
       } else {
         await navigator.clipboard.writeText(url);
-        showMessage("Watch remote link copied");
+        showMessage("Tripod remote link copied");
       }
     } catch (error) {
-      console.warn("Could not share watch remote.", error);
-      showMessage("Watch remote link ready");
+      console.warn("Could not share tripod remote.", error);
+      showMessage("Tripod remote link ready");
+    }
+  }
+
+  async function copyRemoteLink() {
+    if (!remoteSession) return;
+    const url = getRemoteScoringUrl({ ...remoteSession, broadcastId: remoteSession.broadcastId || liveBroadcastId || undefined });
+    try {
+      await navigator.clipboard.writeText(url);
+      showMessage("Tripod remote link copied!");
+    } catch {
+      showMessage(url);
     }
   }
 
@@ -1626,8 +1807,8 @@ export default function App() {
     showMessage("Signed out");
   }
 
-  if (remoteParams) {
-    return <RemoteScoringScreen params={remoteParams} />;
+  if (activeRemoteParams) {
+    return <RemoteControlScreen params={activeRemoteParams} onExitRemote={exitRemoteController} />;
   }
 
   if (watchId) {
@@ -1657,10 +1838,18 @@ export default function App() {
             onAnonymous={continueAnonymously}
             onCreate={createAccount}
             onNavigate={setScreen}
+            onOpenPairRemote={() => setTripodModalMode("join")}
             onResetPassword={resetPassword}
             onSignIn={signInAccount}
             onSignOut={signOutAccount}
           />
+          {tripodModalMode && (
+            <TripodPairingModal
+              initialMode="join"
+              onPaired={handlePairedAsRemote}
+              onClose={() => setTripodModalMode(undefined)}
+            />
+          )}
           {appMessage && <div className="toast">{appMessage}</div>}
         </div>
       </main>
@@ -1690,6 +1879,7 @@ export default function App() {
             onDismissChallenge={dismissIncomingAction}
             onNavigate={setScreen}
             onOpenAiCamera={openLiveWithAiCamera}
+            onOpenPairRemote={() => setTripodModalMode("join")}
             onStartMatch={startNewMatch}
           />
         )}
@@ -1699,7 +1889,9 @@ export default function App() {
             profileName={displayProfile.name}
             onAction={showMessage}
             onExit={() => setScreen("home")}
+            onOpenPairRemote={() => setTripodModalMode("join")}
             onStart={beginMatch}
+            onStartTripodSetup={(opts) => void startHighTripodSetup(opts)}
             onUpdate={setMatchOptions}
           />
         )}
@@ -1720,12 +1912,19 @@ export default function App() {
             pendingShotTag={pendingShotTag}
             pointDisplay={pointDisplay}
             profile={displayProfile}
+            remoteAiCommandEvent={remoteAiCommandEvent}
+            remotePairCode={remoteSession?.pairCode}
             remoteStatus={remoteStatus}
-            remoteUrl={remoteSession ? getRemoteScoringUrl(remoteSession) : ""}
+            remoteUrl={
+              remoteSession
+                ? getRemoteScoringUrl({ ...remoteSession, broadcastId: remoteSession.broadcastId || liveBroadcastId || undefined })
+                : ""
+            }
             server={match.server}
             sets={sets}
             elapsedTime={elapsedMatchTime}
             onAction={showMessage}
+            onOpenTripodPairing={() => void startHighTripodSetup()}
             onAiClipSaved={() => {
               setClipsVersion((v) => v + 1);
               showMessage("Clip saved to Replay Clips");
@@ -1884,6 +2083,24 @@ export default function App() {
             onClose={() => setShowWatchSimulator(false)}
           />
         )}
+        {tripodModalMode && (
+          <TripodPairingModal
+            initialMode={tripodModalMode}
+            pairCode={remoteSession?.pairCode}
+            remoteUrl={
+              remoteSession
+                ? getRemoteScoringUrl({ ...remoteSession, broadcastId: remoteSession.broadcastId || liveBroadcastId || undefined })
+                : undefined
+            }
+            players={match.players}
+            aiCameraReady={showAiCamera}
+            broadcastActive={Boolean(liveBroadcastId)}
+            onCopyLink={() => void copyRemoteLink()}
+            onShareLink={() => void shareRemoteLink()}
+            onPaired={handlePairedAsRemote}
+            onClose={() => setTripodModalMode(undefined)}
+          />
+        )}
         {activePokeAnimation && (
           <TennisPokeAnimation
             senderName={activePokeAnimation}
@@ -1907,6 +2124,7 @@ function HomeScreen({
   onDismissChallenge,
   onNavigate,
   onOpenAiCamera,
+  onOpenPairRemote,
   onStartMatch
 }: {
   currentUserId?: string;
@@ -1920,6 +2138,7 @@ function HomeScreen({
   onDismissChallenge: (action: SocialAction) => void | Promise<void>;
   onNavigate: (screen: Screen) => void;
   onOpenAiCamera: () => void;
+  onOpenPairRemote: () => void;
   onStartMatch: () => void;
 }) {
   const latestMatch = matchRecords[0];
@@ -1946,6 +2165,7 @@ function HomeScreen({
       <div className="start-grid">
         <InfoCard icon={Play} title="Start Match" value="Begin scoring" onClick={onStartMatch} />
         {featureFlags.aiCamera && <InfoCard icon={Video} title="AI Camera" value="Track & call lines" onClick={onOpenAiCamera} />}
+        {featureFlags.watchRemote && <InfoCard icon={Smartphone} title="Tripod Remote" value="Pair 2nd phone" onClick={onOpenPairRemote} />}
         {featureFlags.aiCoach && <InfoCard icon={Sparkles} title="AI Coach" value="Chat & gameplans" onClick={() => onNavigate("coach")} />}
         {featureFlags.shareCards && <InfoCard icon={Share2} title="Match Cards" value="Cards & clips" onClick={() => onNavigate("highlights")} />}
       </div>
@@ -2100,75 +2320,23 @@ function SplashScreen() {
   );
 }
 
-function RemoteScoringScreen({ params }: { params: RemoteRouteParams }) {
-  const [status, setStatus] = useState("Remote ready");
-  const compactNames = params.players.map(getCompactSideName) as [string, string];
-
-  async function sendRemote(type: MatchRemoteCommandType, label: string) {
-    setStatus(`Sending ${label}...`);
-    try {
-      await sendMatchRemoteCommand(params.sessionId, params.token, type);
-      setStatus(`${label} sent`);
-      playUiSound(type === "undo" ? "undo" : type === "end" ? "end" : "point", true);
-    } catch (error) {
-      setStatus(getRemoteErrorMessage(error));
-    }
-  }
-
-  return (
-    <main className="watch-remote-shell">
-      <section className="watch-remote-screen">
-        <AceTrackWordmark />
-        <div className="watch-remote-head">
-          <p className="eyebrow"><span className="status-dot" /> Watch remote</p>
-          <h1>Score match</h1>
-          <span>{compactNames[0]} vs {compactNames[1]}</span>
-        </div>
-        <div className="watch-score-buttons">
-          <button onClick={() => sendRemote("pointA", `Point ${compactNames[0]}`)}>
-            <Plus size={22} />
-            <span>Point</span>
-            <strong>{compactNames[0]}</strong>
-          </button>
-          <button onClick={() => sendRemote("pointB", `Point ${compactNames[1]}`)}>
-            <Plus size={22} />
-            <span>Point</span>
-            <strong>{compactNames[1]}</strong>
-          </button>
-          <button className="accent" onClick={() => sendRemote("aceA", `Ace ${compactNames[0]}`)}>
-            <Zap size={21} />
-            <span>Ace + point</span>
-            <strong>{compactNames[0]}</strong>
-          </button>
-          <button className="accent" onClick={() => sendRemote("aceB", `Ace ${compactNames[1]}`)}>
-            <Zap size={21} />
-            <span>Ace + point</span>
-            <strong>{compactNames[1]}</strong>
-          </button>
-        </div>
-        <div className="watch-utility-row">
-          <button onClick={() => sendRemote("undo", "Undo")}><RotateCcw size={18} /> Undo</button>
-          <button className="danger" onClick={() => sendRemote("end", "End match")}><Trophy size={18} /> End</button>
-        </div>
-        <p className="watch-remote-status">{status}</p>
-      </section>
-    </main>
-  );
-}
-
 function MatchSetupScreen({
   options,
   profileName,
   onAction,
   onExit,
+  onOpenPairRemote,
   onStart,
+  onStartTripodSetup,
   onUpdate
 }: {
   options: MatchOptions;
   profileName: string;
   onAction: (message: string) => void;
   onExit: () => void;
+  onOpenPairRemote: () => void;
   onStart: (options: MatchOptions) => void;
+  onStartTripodSetup: (options: MatchOptions) => void;
   onUpdate: (options: MatchOptions) => void;
 }) {
   const currentOptions = normalizeMatchOptions(options, profileName);
@@ -2283,9 +2451,9 @@ function MatchSetupScreen({
             <p>Say “point player 1”, “ace player 2”, or tap the scoring buttons.</p>
           </article>
           <article className="scoring-control-card">
-            <span><Share2 size={18} /></span>
-            <strong>Apple Watch remote</strong>
-            <p>After Start Match, share the remote link and open it on your watch.</p>
+            <span><Smartphone size={18} /></span>
+            <strong>2nd phone / Watch remote</strong>
+            <p>Pair before mounting high on a fence or tripod to aim lines, lock AI, and score remotely.</p>
           </article>
         </div>
       </section>
@@ -2307,7 +2475,19 @@ function MatchSetupScreen({
         </div>
       </section>
 
-      <button className="hero-action match-start-button" onClick={() => onStart(currentOptions)}>Start Match</button>
+      <button className="tripod-setup-cta" type="button" onClick={() => onStartTripodSetup(currentOptions)}>
+        <Smartphone size={18} />
+        <div>
+          <strong>High Tripod Setup · Pair Phone or Watch</strong>
+          <span>Starts AI Camera + shows QR &amp; 6-digit code before mounting</span>
+        </div>
+      </button>
+      <div className="setup-bottom-actions">
+        <button className="hero-action match-start-button" onClick={() => onStart(currentOptions)}>Start Match</button>
+        <button className="ghost-button setup-pair-join-btn" type="button" onClick={onOpenPairRemote}>
+          <Radio size={15} /> Control Another Tripod (Enter 6-Digit Code)
+        </button>
+      </div>
     </section>
   );
 }
@@ -2327,6 +2507,8 @@ function LiveMatchScreen({
   pendingShotTag,
   pointDisplay,
   profile,
+  remoteAiCommandEvent,
+  remotePairCode,
   remoteStatus,
   remoteUrl,
   server,
@@ -2334,6 +2516,7 @@ function LiveMatchScreen({
   elapsedTime,
   matchWinner,
   onAction,
+  onOpenTripodPairing,
   onAiClipSaved,
   onAiConfirmPoint,
   onAiTelemetryChange,
@@ -2375,6 +2558,8 @@ function LiveMatchScreen({
   pendingShotTag?: string;
   pointDisplay: [string, string];
   profile: UserProfile;
+  remoteAiCommandEvent?: { seq: number; command: MatchRemoteCommand };
+  remotePairCode?: string;
   remoteStatus: string;
   remoteUrl: string;
   server: 0 | 1;
@@ -2382,6 +2567,7 @@ function LiveMatchScreen({
   elapsedTime: string;
   matchWinner?: 0 | 1;
   onAction: (message: string) => void;
+  onOpenTripodPairing: () => void;
   onAiClipSaved: () => void;
   onAiConfirmPoint: (player: 0 | 1) => void;
   onAiTelemetryChange?: (telemetry: LiveAiTelemetry) => void;
@@ -2459,6 +2645,15 @@ function LiveMatchScreen({
               <Radio size={14} /> {liveBroadcastUrl ? "Live URL" : "Go Live"}
             </button>
           )}
+          {featureFlags.watchRemote && (
+            <button
+              className={remotePairCode ? "audio-toggle-active" : ""}
+              onClick={onOpenTripodPairing}
+              title="High Tripod Remote (QR & 6-digit code)"
+            >
+              <Smartphone size={14} /> Remote
+            </button>
+          )}
           <button onClick={onNewMatch}><Play size={14} /> New</button>
           <button onClick={onExit}><LogOut size={14} /> Exit</button>
           <button className="danger" onClick={onEndMatch}><Trophy size={14} /> End</button>
@@ -2497,6 +2692,7 @@ function LiveMatchScreen({
           scoreLabel={getLiveScoreSummary(match)}
           voiceEnabled={options.voiceEnabled && featureFlags.voiceScoring}
           onBroadcastStreamChange={onBroadcastStreamChange}
+          remoteCommandEvent={remoteAiCommandEvent}
           onClipSaved={onAiClipSaved}
           onClose={onToggleAiCamera}
           onConfirmPoint={onAiConfirmPoint}
@@ -2570,15 +2766,20 @@ function LiveMatchScreen({
       {featureFlags.watchRemote && (
       <article className="watch-remote-card">
         <div>
-          <p className="eyebrow"><Radio size={14} /> Watch remote</p>
-          <strong>Phone on tripod. Score from your wrist.</strong>
+          <p className="eyebrow"><Smartphone size={14} /> Tripod remote (2nd phone / Watch)</p>
+          <strong>
+            {remotePairCode ? `Code: ${formatPairCode(remotePairCode)}` : "Mount high. Control lines remotely."}
+          </strong>
           <span>{remoteStatus}</span>
         </div>
         <div className="watch-remote-actions">
+          <button className="hero-action compact" onClick={onOpenTripodPairing}>
+            <Radio size={15} /> {remotePairCode ? "Show QR & Code" : "Setup Remote"}
+          </button>
           <a className={remoteUrl ? "ghost-button" : "ghost-button disabled"} href={remoteUrl || undefined} rel="noreferrer" target="_blank">
             <ArrowRight size={16} /> Open
           </a>
-          <button className="hero-action compact" disabled={!remoteUrl} onClick={onShareRemote}><Share2 size={16} /> Share</button>
+          <button className="ghost-button" disabled={!remoteUrl} onClick={onShareRemote}><Share2 size={16} /> Share</button>
           <button className="ghost-button" onClick={onShowWatchSimulator}><Sparkles size={16} /> Simulate</button>
         </div>
       </article>
@@ -4381,6 +4582,7 @@ function AccountScreen({
   onAnonymous,
   onCreate,
   onNavigate,
+  onOpenPairRemote,
   onResetPassword,
   onSignIn,
   onSignOut
@@ -4391,6 +4593,7 @@ function AccountScreen({
   onAnonymous: () => Promise<void>;
   onCreate: (email: string, password: string) => Promise<void>;
   onNavigate: (screen: Screen) => void;
+  onOpenPairRemote?: () => void;
   onResetPassword: (email: string) => Promise<void>;
   onSignIn: (email: string, password: string) => Promise<void>;
   onSignOut: () => Promise<void>;
@@ -4509,6 +4712,11 @@ function AccountScreen({
           <button type="button" className="ghost-button" disabled={Boolean(authAction)} onClick={() => runAuth("create")}>{authAction === "create" ? "Creating..." : createLabel}</button>
           <button type="button" className="ghost-button" disabled={Boolean(authAction)} onClick={runPasswordReset}>{authAction === "reset" ? "Sending..." : "Forgot password"}</button>
           <button type="button" className="ghost-button" disabled={Boolean(authAction)} onClick={runGuest}>{authAction === "guest" ? "Starting..." : "Continue as guest"}</button>
+          {isEntry && onOpenPairRemote && (
+            <button type="button" className="ghost-button tripod-entry-btn" onClick={onOpenPairRemote}>
+              <Smartphone size={17} /> Pair Tripod Remote (6-Digit Code)
+            </button>
+          )}
           {!isEntry && <button type="button" className="ghost-button quiet" disabled={Boolean(authAction)} onClick={onSignOut}><LogOut size={18} /> Sign out</button>}
         </div>
         <p className="save-status">{formStatus}</p>
@@ -5411,7 +5619,9 @@ function getRemoteRouteParams(): RemoteRouteParams | undefined {
   return {
     players: [params.get("a") || "Player 1", params.get("b") || "Player 2"],
     sessionId,
-    token
+    token,
+    broadcastId: params.get("feed") || undefined,
+    pairCode: params.get("code") || undefined
   };
 }
 
@@ -5423,6 +5633,8 @@ function getRemoteScoringUrl(session: MatchRemoteSession) {
   url.searchParams.set("token", session.token);
   url.searchParams.set("a", session.players[0]);
   url.searchParams.set("b", session.players[1]);
+  if (session.broadcastId) url.searchParams.set("feed", session.broadcastId);
+  if (session.pairCode) url.searchParams.set("code", session.pairCode);
   return url.toString();
 }
 

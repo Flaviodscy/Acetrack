@@ -29,6 +29,11 @@ import { saveClip, type ClipBounceMeta, type ClipMeta } from "../lib/clipStore";
 import { safeRandomId } from "../lib/safeId";
 import type { LiveAiTelemetry } from "../backend/liveBroadcastRepository";
 import {
+  applyCornerNudge,
+  clampCornerValue,
+  type MatchRemoteCommand
+} from "../backend/matchRemoteRepository";
+import {
   DEFAULT_COURT_CORNERS,
   getAllCourtLines,
   getCourtXBounds,
@@ -219,6 +224,7 @@ export function AiCameraPanel({
   onClipSaved,
   onTelemetryChange,
   onBroadcastStreamChange,
+  remoteCommandEvent,
   onClose
 }: {
   playerNames: [string, string];
@@ -233,6 +239,7 @@ export function AiCameraPanel({
   onClipSaved: (meta: ClipMeta) => void;
   onTelemetryChange?: (telemetry: LiveAiTelemetry) => void;
   onBroadcastStreamChange?: (stream: MediaStream | null, externalUrl?: string) => void;
+  remoteCommandEvent?: { seq: number; command: MatchRemoteCommand };
   onClose: () => void;
 }) {
   const initial = readSettings(voiceEnabled);
@@ -307,6 +314,7 @@ export function AiCameraPanel({
   const liveSpeedKmhRef = useRef(0);
   const lastCallBadgeRef = useRef("");
   const recentBouncesRef = useRef<WebBounceEvent[]>([]);
+  const lastRemoteSeqRef = useRef(0);
 
   const quadIsValid = isValidConvexQuad(corners);
 
@@ -344,6 +352,10 @@ export function AiCameraPanel({
   }, [mode, isMjpegStream]);
 
   useEffect(() => {
+    const roundedCorners = corners.map((pt) => ({
+      x: Math.round(pt.x * 1000) / 1000,
+      y: Math.round(pt.y * 1000) / 1000
+    })) as [ImagePoint, ImagePoint, ImagePoint, ImagePoint];
     onTelemetryChange?.({
       active: true,
       autoScore: effectiveAutoScore,
@@ -357,9 +369,88 @@ export function AiCameraPanel({
         courtY: b.courtPoint.y,
         isIn: b.call.isIn,
         marginCm: b.call.marginCm
-      }))
+      })),
+      corners: roundedCorners,
+      isLocked,
+      farSidePlayer,
+      voiceCalls,
+      cameraPhase: phase
     });
-  }, [effectiveAutoScore, doubles, mode, lastCallBadge, liveShotCount, liveSpeedKmh, recentBounces]);
+  }, [effectiveAutoScore, doubles, mode, lastCallBadge, liveShotCount, liveSpeedKmh, recentBounces, corners, isLocked, farSidePlayer, voiceCalls, phase]);
+
+  // Execute remote line-tracking and calibration commands from Phone B / Apple Watch
+  useEffect(() => {
+    if (!remoteCommandEvent || remoteCommandEvent.seq === lastRemoteSeqRef.current) return;
+    lastRemoteSeqRef.current = remoteCommandEvent.seq;
+    const cmd = remoteCommandEvent.command;
+    switch (cmd.type) {
+      case "setAutoScore":
+        if (allowAutoScore) {
+          setAutoScore(Boolean(cmd.payload?.enabled));
+          setStatusNote(`Remote: AI Live Score ${cmd.payload?.enabled ? "ON" : "OFF"}`);
+        }
+        break;
+      case "setVoiceCalls":
+        setVoiceCalls(Boolean(cmd.payload?.enabled));
+        setStatusNote(`Remote: Voice Calls ${cmd.payload?.enabled ? "ON" : "OFF"}`);
+        break;
+      case "setDoubles":
+        setDoubles(Boolean(cmd.payload?.enabled));
+        setStatusNote(`Remote: ${cmd.payload?.enabled ? "Doubles" : "Singles"} court lines`);
+        break;
+      case "swapSides":
+        setFarSidePlayer((prev) => (prev === 0 ? 1 : 0));
+        setStatusNote("Remote: Swapped near / far player sides");
+        break;
+      case "setLocked":
+        setIsLocked(Boolean(cmd.payload?.enabled));
+        setStatusNote(cmd.payload?.enabled ? "Remote: Court locked" : "Remote: Court unlocked for calibration");
+        break;
+      case "resetCorners": {
+        const next = DEFAULT_COURT_CORNERS.map((p) => ({ ...p })) as AiSettingsV3["corners"];
+        cornersRef.current = next;
+        setCorners(next);
+        setIsLocked(false);
+        setStatusNote("Remote: Reset court calibration box");
+        break;
+      }
+      case "setCorners": {
+        const incoming = cmd.payload?.corners;
+        if (Array.isArray(incoming) && incoming.length === 4) {
+          const next = incoming.map((p) => ({
+            x: clampCornerValue(p.x),
+            y: clampCornerValue(p.y)
+          })) as AiSettingsV3["corners"];
+          cornersRef.current = next;
+          setCorners(next);
+          setStatusNote("Remote: Court corners updated");
+        }
+        break;
+      }
+      case "nudgeCorner": {
+        const next = applyCornerNudge(
+          cornersRef.current,
+          cmd.payload?.cornerIndex ?? "all",
+          Number(cmd.payload?.dx ?? 0),
+          Number(cmd.payload?.dy ?? 0)
+        ) as AiSettingsV3["corners"];
+        cornersRef.current = next;
+        setCorners(next);
+        const label = cmd.payload?.cornerIndex === "all" || cmd.payload?.cornerIndex === undefined
+          ? "box"
+          : CORNER_LABELS[cmd.payload.cornerIndex];
+        setStatusNote(`Remote: Nudged ${label}`);
+        break;
+      }
+      default:
+        break;
+    }
+  }, [remoteCommandEvent, allowAutoScore]);
+
+  // Redraw court overlay immediately whenever calibration settings change
+  useEffect(() => {
+    drawOverlay([], []);
+  }, [corners, isLocked, doubles, farSidePlayer]);
 
   useEffect(() => {
     onBroadcastStreamChangeRef.current = onBroadcastStreamChange;

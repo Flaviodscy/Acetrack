@@ -17216,3 +17216,1069 @@ input {
   background: #16220a;
   color: #cdea5f;
 }
+
+/* ==========================================================================
+   High-Tripod Remote Pairing Modal & 2nd-Phone / Apple Watch Controller
+   ========================================================================== */
+
+.tripod-entry-btn {
+  border-color: rgba(205, 234, 95, 0.7);
+  background: rgba(205, 234, 95, 0.14);
+  color: #16220a;
+  font-weight: 800;
+}
+
+.tripod-setup-cta {
+  width: 100%;
+  min-height: 60px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 10px;
+  border-radius: 18px;
+  background: #142009;
+  color: #f4f9e2;
+  border: 1.5px solid #cdea5f;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 10px 24px rgba(20, 32, 9, 0.16);
+}
+
+.tripod-setup-cta svg {
+  flex-shrink: 0;
+  color: #cdea5f;
+}
+
+.tripod-setup-cta strong {
+  display: block;
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.tripod-setup-cta span {
+  display: block;
+  font-size: 0.78rem;
+  color: rgba(244, 249, 226, 0.78);
+  margin-top: 2px;
+}
+
+.setup-bottom-actions {
+  display: grid;
+  gap: 10px;
+}
+
+.setup-pair-join-btn {
+  width: 100%;
+  min-height: 46px;
+  justify-content: center;
+}
+
+/* Pairing Modal */
+.tripod-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(12, 19, 8, 0.72);
+  backdrop-filter: blur(8px);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  overflow-y: auto;
+}
+
+.tripod-modal-card {
+  width: min(100%, 440px);
+  background: #f8fbf2;
+  color: #16220a;
+  border-radius: 26px;
+  padding: 20px;
+  border: 1px solid rgba(22, 34, 10, 0.1);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+  display: grid;
+  gap: 16px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+
+.tripod-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tripod-modal-head h2 {
+  margin: 4px 0 0;
+  font-size: 1.35rem;
+  line-height: 1.15;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+}
+
+.tripod-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: 14px;
+  background: #e9f0da;
+}
+
+.tripod-mode-tabs button {
+  min-height: 44px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #314222;
+  background: transparent;
+}
+
+.tripod-mode-tabs button.active {
+  background: #142009;
+  color: #cdea5f;
+}
+
+.tripod-host-body {
+  display: grid;
+  gap: 14px;
+}
+
+.tripod-readiness-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tripod-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: #edf2e1;
+  color: #4b5d3a;
+}
+
+.tripod-pill.is-ready {
+  background: rgba(205, 234, 95, 0.34);
+  color: #1a2a0b;
+}
+
+.tripod-qr-frame {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 14px;
+  background: #ffffff;
+  border-radius: 20px;
+  border: 1px solid rgba(22, 34, 10, 0.08);
+}
+
+.tripod-qr-svg {
+  width: 176px;
+  height: 176px;
+  display: grid;
+  place-items: center;
+}
+
+.tripod-qr-svg svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.tripod-qr-frame span {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #4d5f3c;
+}
+
+.tripod-code-box {
+  background: #142009;
+  color: #f4f9e2;
+  border-radius: 20px;
+  padding: 14px 16px;
+  text-align: center;
+  display: grid;
+  gap: 8px;
+}
+
+.tripod-code-label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #cdea5f;
+}
+
+.tripod-code-value {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0 auto;
+  min-height: 48px;
+  padding: 6px 16px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(205, 234, 95, 0.35);
+  color: #ffffff;
+}
+
+.tripod-code-value strong {
+  font-size: 2rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.14em;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.tripod-code-box p {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: rgba(244, 249, 226, 0.82);
+}
+
+.tripod-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tripod-modal-actions > button {
+  flex: 1 1 130px;
+  min-height: 46px;
+  justify-content: center;
+}
+
+.tripod-join-body {
+  display: grid;
+  gap: 14px;
+}
+
+.tripod-join-intro {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: #364728;
+}
+
+.tripod-code-input-label {
+  display: grid;
+  gap: 8px;
+}
+
+.tripod-code-input-label span {
+  font-size: 0.76rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #4d5f3c;
+}
+
+.tripod-code-input-label input {
+  min-height: 58px;
+  border-radius: 16px;
+  border: 2px solid #c6d7ab;
+  background: #ffffff;
+  font-size: 1.85rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.18em;
+  text-align: center;
+  color: #142009;
+  padding: 8px 14px;
+}
+
+.tripod-code-input-label input:focus {
+  outline: none;
+  border-color: #142009;
+  box-shadow: 0 0 0 4px rgba(205, 234, 95, 0.45);
+}
+
+.tripod-join-error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 45, 120, 0.1);
+  color: #a60d44;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.tripod-join-hint {
+  margin: 0;
+  font-size: 0.76rem;
+  color: #5a6d49;
+  text-align: center;
+}
+
+/* ==========================================================================
+   RemoteControlScreen (Phone Viewfinder + Calibration & Apple Watch Mode)
+   ========================================================================== */
+
+.remote-ctrl-shell {
+  min-height: 100dvh;
+  background: #0d1608;
+  color: #f4f9e2;
+  padding: 12px;
+  box-sizing: border-box;
+  overflow-x: hidden;
+}
+
+.remote-ctrl-inner {
+  width: min(100%, 720px);
+  margin: 0 auto;
+  display: grid;
+  gap: 12px;
+}
+
+.remote-ctrl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.remote-ctrl-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.remote-ctrl-brand strong {
+  display: block;
+  font-size: 0.92rem;
+  font-weight: 900;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.remote-ctrl-brand span {
+  display: block;
+  font-size: 0.72rem;
+  color: rgba(244, 249, 226, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.remote-live-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #f59e0b;
+  flex-shrink: 0;
+}
+
+.remote-live-dot.is-live {
+  background: #cdea5f;
+  box-shadow: 0 0 10px rgba(205, 234, 95, 0.8);
+}
+
+.remote-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.remote-mode-switch {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.remote-mode-switch button {
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: rgba(244, 249, 226, 0.78);
+  background: transparent;
+}
+
+.remote-mode-switch button.active {
+  background: #cdea5f;
+  color: #142009;
+}
+
+.remote-exit-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+/* Scoreboard Strip */
+.remote-score-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 20px;
+  background: #172410;
+  border: 1px solid rgba(205, 234, 95, 0.22);
+}
+
+.remote-score-side {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.remote-score-side.is-right {
+  text-align: right;
+  justify-items: end;
+}
+
+.remote-player-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: rgba(244, 249, 226, 0.85);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remote-serve-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #cdea5f;
+  flex-shrink: 0;
+}
+
+.remote-points {
+  font-size: clamp(1.7rem, 7vw, 2.3rem);
+  font-weight: 900;
+  line-height: 1;
+  color: #cdea5f;
+  font-variant-numeric: tabular-nums;
+}
+
+.remote-games {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: rgba(244, 249, 226, 0.68);
+}
+
+.remote-score-mid {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+}
+
+.remote-call-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.remote-call-badge.is-in {
+  background: #cdea5f;
+  color: #142009;
+}
+
+.remote-call-badge.is-out {
+  background: #ff2d78;
+  color: #ffffff;
+}
+
+.remote-call-badge.is-idle {
+  background: rgba(255, 255, 255, 0.12);
+  color: #f4f9e2;
+}
+
+.remote-flip-mini {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  background: rgba(255, 255, 255, 0.1);
+  color: #f4f9e2;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+/* Remote Viewfinder Stage */
+.remote-viewfinder {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  min-height: 210px;
+  border-radius: 22px;
+  overflow: hidden;
+  background: #132215;
+  border: 1.5px solid rgba(205, 234, 95, 0.35);
+  touch-action: none;
+  user-select: none;
+}
+
+.remote-viewfinder.is-locked {
+  border-color: #cdea5f;
+}
+
+.remote-video-el {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.remote-viewfinder-placeholder {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  padding: 18px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  text-align: center;
+  gap: 8px;
+  background: radial-gradient(circle at center, rgba(28, 56, 33, 0.85), rgba(13, 22, 8, 0.94));
+}
+
+.remote-viewfinder-placeholder strong {
+  font-size: 0.92rem;
+  color: #ffffff;
+}
+
+.remote-viewfinder-placeholder span {
+  font-size: 0.76rem;
+  color: rgba(244, 249, 226, 0.75);
+  max-width: 280px;
+}
+
+.remote-court-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.remote-corner-handle {
+  position: absolute;
+  z-index: 5;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: rgba(205, 234, 95, 0.25);
+  border: 2.5px solid #cdea5f;
+  color: #142009;
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  cursor: grab;
+}
+
+.remote-corner-handle span {
+  background: #cdea5f;
+  color: #142009;
+  padding: 2px 5px;
+  border-radius: 999px;
+  font-size: 0.62rem;
+  font-weight: 900;
+}
+
+.remote-corner-handle.is-selected {
+  box-shadow: 0 0 0 5px rgba(205, 234, 95, 0.35);
+}
+
+.remote-corner-handle.is-invalid {
+  border-color: #ff2d78;
+  background: rgba(255, 45, 120, 0.28);
+}
+
+.remote-corner-handle.is-invalid span {
+  background: #ff2d78;
+  color: #ffffff;
+}
+
+.remote-stage-badges {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  z-index: 6;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.remote-video-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 900;
+  background: #ff2d78;
+  color: #ffffff;
+}
+
+/* Precision Nudge D-Pad */
+.remote-nudge-card {
+  padding: 12px;
+  border-radius: 20px;
+  background: #172410;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: grid;
+  gap: 12px;
+}
+
+.remote-nudge-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.remote-corner-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.remote-corner-pills button {
+  min-height: 36px;
+  min-width: 40px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  color: rgba(244, 249, 226, 0.85);
+  font-size: 0.74rem;
+  font-weight: 800;
+}
+
+.remote-corner-pills button.active {
+  background: #cdea5f;
+  color: #142009;
+}
+
+.remote-step-pill {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(205, 234, 95, 0.14);
+  border: 1px solid rgba(205, 234, 95, 0.35);
+  color: #cdea5f;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.remote-nudge-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+}
+
+.remote-dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 46px);
+  grid-template-rows: repeat(3, 46px);
+  gap: 5px;
+}
+
+.remote-dpad button {
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.remote-dpad button:disabled {
+  opacity: 0.35;
+}
+
+.remote-dpad .dpad-up { grid-column: 2; grid-row: 1; }
+.remote-dpad .dpad-left { grid-column: 1; grid-row: 2; }
+.remote-dpad .dpad-center { grid-column: 2; grid-row: 2; background: rgba(205, 234, 95, 0.12); color: #cdea5f; }
+.remote-dpad .dpad-right { grid-column: 3; grid-row: 2; }
+.remote-dpad .dpad-down { grid-column: 2; grid-row: 3; }
+
+.remote-lock-col {
+  display: grid;
+  gap: 8px;
+}
+
+.remote-lock-btn {
+  min-height: 82px;
+  padding: 12px;
+  border-radius: 18px;
+  background: #cdea5f;
+  color: #142009;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 3px;
+  text-align: center;
+}
+
+.remote-lock-btn.is-locked {
+  background: #243b15;
+  color: #cdea5f;
+  border: 1.5px solid #cdea5f;
+}
+
+.remote-lock-btn strong {
+  font-size: 0.94rem;
+  font-weight: 900;
+}
+
+.remote-lock-btn small {
+  font-size: 0.72rem;
+  opacity: 0.82;
+}
+
+.remote-reset-btn {
+  min-height: 44px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f4f9e2;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+/* AI Controls Grid */
+.remote-toggle-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.remote-toggle {
+  min-height: 54px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: #172410;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(244, 249, 226, 0.86);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.remote-toggle strong {
+  margin-left: auto;
+  font-size: 0.72rem;
+  color: rgba(244, 249, 226, 0.65);
+}
+
+.remote-toggle.is-on {
+  border-color: #cdea5f;
+  background: rgba(205, 234, 95, 0.16);
+  color: #ffffff;
+}
+
+.remote-toggle.is-on svg,
+.remote-toggle.is-on strong {
+  color: #cdea5f;
+}
+
+.remote-toggle.is-wide {
+  grid-column: 1 / -1;
+  justify-content: center;
+}
+
+/* Score & Override Deck */
+.remote-score-deck {
+  display: grid;
+  gap: 8px;
+}
+
+.remote-score-buttons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.remote-score-buttons button {
+  min-height: 68px;
+  padding: 10px;
+  border-radius: 18px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 2px;
+  font-weight: 800;
+}
+
+.remote-score-buttons button.is-point {
+  background: #cdea5f;
+  color: #142009;
+}
+
+.remote-score-buttons button.is-point.is-opp {
+  background: #e6f0d1;
+  color: #142009;
+}
+
+.remote-score-buttons button.is-ace {
+  min-height: 52px;
+  background: #1c2f12;
+  color: #cdea5f;
+  border: 1px solid rgba(205, 234, 95, 0.35);
+}
+
+.remote-score-buttons button span {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+
+.remote-score-buttons button strong {
+  font-size: 0.92rem;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remote-utility-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.remote-utility-row button {
+  min-height: 46px;
+  padding: 6px 8px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #f4f9e2;
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+
+.remote-utility-row button.is-danger {
+  background: rgba(255, 45, 120, 0.18);
+  color: #ff8fb7;
+}
+
+.remote-utility-row button.is-confirm {
+  background: #ff2d78;
+  color: #ffffff;
+}
+
+/* Watch / Wrist Mode */
+.remote-watch-deck {
+  display: grid;
+  gap: 8px;
+}
+
+.remote-watch-quick-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.remote-watch-quick-row button {
+  min-height: 44px;
+  padding: 4px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  background: rgba(255, 255, 255, 0.1);
+  color: #f4f9e2;
+}
+
+.remote-watch-quick-row button.is-on {
+  background: #cdea5f;
+  color: #142009;
+}
+
+.remote-watch-nudge {
+  padding: 8px;
+  border-radius: 14px;
+  background: #172410;
+  display: grid;
+  gap: 8px;
+}
+
+.remote-watch-arrows {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.remote-watch-arrows button {
+  min-height: 44px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.remote-ctrl-status {
+  text-align: center;
+  font-size: 0.72rem;
+  color: rgba(244, 249, 226, 0.7);
+  padding: 4px 0 8px;
+}
+
+/* True Apple Watch Narrow Screen (<= 319px, tested at 220x260) */
+@media (max-width: 319px) {
+  .remote-ctrl-shell {
+    padding: 6px;
+  }
+
+  .remote-ctrl-inner {
+    gap: 6px;
+  }
+
+  .remote-ctrl-brand span,
+  .remote-mode-switch span,
+  .remote-games,
+  .remote-exit-btn {
+    display: none;
+  }
+
+  .remote-ctrl-brand strong {
+    font-size: 0.72rem;
+  }
+
+  .remote-mode-switch button {
+    min-height: 30px;
+    padding: 0 7px;
+  }
+
+  .remote-score-strip {
+    padding: 6px 8px;
+    border-radius: 12px;
+    gap: 4px;
+  }
+
+  .remote-player-label {
+    font-size: 0.62rem;
+  }
+
+  .remote-points {
+    font-size: 1.25rem;
+  }
+
+  .remote-call-badge {
+    font-size: 0.56rem;
+    padding: 2px 5px;
+  }
+
+  .remote-flip-mini {
+    min-height: 22px;
+    padding: 0 5px;
+    font-size: 0.56rem;
+  }
+
+  .remote-score-buttons button {
+    min-height: 48px;
+    padding: 4px;
+    border-radius: 12px;
+  }
+
+  .remote-score-buttons button.is-ace {
+    min-height: 40px;
+  }
+
+  .remote-utility-row button {
+    min-height: 38px;
+    font-size: 0.62rem;
+    padding: 2px;
+  }
+
+  .remote-watch-quick-row button {
+    min-height: 38px;
+    font-size: 0.6rem;
+  }
+
+  .remote-nudge-grid {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+
+  .remote-ctrl-status {
+    font-size: 0.6rem;
+  }
+}
+
+/* Mobile Compact Adjustments */
+@media (max-width: 420px) {
+  .remote-nudge-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .remote-dpad {
+    justify-self: center;
+  }
+
+  .remote-lock-col {
+    grid-template-columns: 1fr auto;
+    align-items: stretch;
+  }
+
+  .remote-lock-btn {
+    min-height: 54px;
+  }
+
+  .remote-reset-btn {
+    padding: 0 12px;
+  }
+}
