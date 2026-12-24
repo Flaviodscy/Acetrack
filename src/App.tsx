@@ -116,6 +116,12 @@ import {
   subscribeToFeatureFlags,
   type AppFeatureFlags
 } from "./backend/featureFlagsRepository";
+import {
+  FEATURE_CATALOG,
+  getEffectiveFeatureState,
+  PLAN_LABELS,
+  resolveEffectiveFeatures
+} from "./lib/entitlements";
 import { listAiFeedbackSamples } from "./lib/aiFeedbackStore";
 import { AiCameraPanel } from "./components/AiCameraPanel";
 import { AiCompanionChat } from "./components/AiCompanionChat";
@@ -126,7 +132,7 @@ import { startLiveVideoBroadcaster } from "./lib/liveVideoStream";
 import { listClips } from "./lib/clipStore";
 import type { CompanionActionType } from "./lib/aiCompanion";
 import { createMatch, getCompletedSets, getFinalScore, getPointDisplay, scorePoint, undoPoint, type MatchState, type MatchSnapshot } from "./lib/tennisScoring";
-import type { AdminUserProfile, HighlightClip, HighlightTag, MatchRecord, NearbyPlayer, UserProfile } from "./types/domain";
+import type { AdminUserProfile, FeatureKey, HighlightClip, HighlightTag, MatchRecord, NearbyPlayer, PlanTier, SubscriptionStatus, UserProfile } from "./types/domain";
 import { playRacketHit, playCrowdCheer, playAceChime, playBallBounce } from "./lib/audioSynth";
 import "./styles.css";
 
@@ -328,6 +334,10 @@ export default function App() {
   const winnerName = match.winner !== undefined ? match.players[match.winner] : "";
   const finalScore = getFinalScore(match) || getLiveScoreSummary(match);
   const isAdmin = appUser?.email?.toLowerCase() === ADMIN_EMAIL;
+  const effectiveFlags = useMemo(
+    () => resolveEffectiveFeatures(featureFlags, displayProfile, isAdmin),
+    [featureFlags, displayProfile, isAdmin]
+  );
   const incomingChallenges = incomingActions.filter((action) => action.type === "challenge");
 
   useEffect(() => {
@@ -1632,7 +1642,7 @@ export default function App() {
         {screen === "home" && (
           <HomeScreen
             currentUserId={appUser?.id}
-            featureFlags={featureFlags}
+            featureFlags={effectiveFlags}
             incomingChallenges={incomingChallenges}
             matchRecords={matchRecords}
             matchRecordsStatus={matchRecordsStatus}
@@ -1657,9 +1667,9 @@ export default function App() {
         )}
         {screen === "live" && matchMode === "playing" && (
           <LiveMatchScreen
-            aiCameraOpen={showAiCamera && featureFlags.aiCamera}
+            aiCameraOpen={showAiCamera && effectiveFlags.aiCamera}
             currentMatchId={currentMatchId}
-            featureFlags={featureFlags}
+            featureFlags={effectiveFlags}
             isVoiceListening={isVoiceListening}
             liveBroadcastBusy={broadcastBusy}
             liveBroadcastUrl={liveBroadcastId ? getLiveBroadcastUrl(liveBroadcastId, liveBroadcastSnapshot) : ""}
@@ -1824,7 +1834,7 @@ export default function App() {
             onDismiss={dismissIncomingAction}
           />
         )}
-        {screen !== "live" && <BottomNav active={screen} featureFlags={featureFlags} isAdmin={isAdmin} onNavigate={setScreen} />}
+        {screen !== "live" && <BottomNav active={screen} featureFlags={effectiveFlags} isAdmin={isAdmin} onNavigate={setScreen} />}
         {appMessage && <div className="toast">{appMessage}</div>}
         {showWatchSimulator && (
           <AppleWatchSimulator
@@ -4531,6 +4541,27 @@ function AdminScreen({
     setDraft((current) => current ? { ...current, [field]: value } : current);
   }
 
+  function updateDraftPlan(plan: PlanTier) {
+    setDraft((current) => current ? { ...current, plan } : current);
+  }
+
+  function updateDraftSubscriptionStatus(subscriptionStatus: SubscriptionStatus) {
+    setDraft((current) => current ? { ...current, subscriptionStatus } : current);
+  }
+
+  function setDraftFeatureOverride(key: FeatureKey, mode: "default" | "on" | "off") {
+    setDraft((current) => {
+      if (!current) return current;
+      const nextOverrides = { ...(current.featureOverrides ?? {}) };
+      if (mode === "default") {
+        delete nextOverrides[key];
+      } else {
+        nextOverrides[key] = mode === "on";
+      }
+      return { ...current, featureOverrides: nextOverrides };
+    });
+  }
+
   function updateEquipment(field: keyof UserProfile["equipment"], value: string) {
     setDraft((current) => current ? { ...current, equipment: { ...current.equipment, [field]: value } } : current);
   }
@@ -4743,7 +4774,7 @@ function AdminScreen({
                 <small>{item.location} · {item.rating}{item.email ? ` · ${item.email}` : ""}</small>
                 <em>{item.userId}</em>
               </span>
-              <b>{item.accountType === "managed" ? "Managed" : `Lv ${item.level}`}</b>
+              <b>{PLAN_LABELS[item.plan ?? "free"]}</b>
             </button>
           ))}
           {!filteredProfiles.length && (
@@ -4788,6 +4819,84 @@ function AdminScreen({
                   <span>Strings</span>
                   <input value={draft.equipment.strings} onChange={(event) => updateEquipment("strings", event.target.value)} />
                 </label>
+              </div>
+
+              <div className="admin-sub-section">
+                <p className="eyebrow">Subscription & Plan</p>
+                <div className="admin-plan-row">
+                  <label>
+                    <span>Plan tier</span>
+                    <select
+                      aria-label="User subscription plan"
+                      value={draft.plan ?? "free"}
+                      onChange={(e) => updateDraftPlan(e.target.value as PlanTier)}
+                    >
+                      <option value="free">Free (Core scoring & social)</option>
+                      <option value="pro">Pro (+ AI Camera, Auto-Score, Coach, Watch)</option>
+                      <option value="elite">Elite (All features + Live Video Feed URL)</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>Status</span>
+                    <select
+                      aria-label="User subscription status"
+                      value={draft.subscriptionStatus ?? "active"}
+                      onChange={(e) => updateDraftSubscriptionStatus(e.target.value as SubscriptionStatus)}
+                    >
+                      <option value="active">Active</option>
+                      <option value="trial">Trial</option>
+                      <option value="suspended">Suspended (Free tier only)</option>
+                    </select>
+                  </label>
+                </div>
+
+                <p className="eyebrow">Per-User Feature Overrides</p>
+                <div className="admin-user-flags">
+                  {FEATURE_CATALOG.map((feat) => {
+                    const isTargetAdmin = selectedProfile?.email?.toLowerCase() === ADMIN_EMAIL;
+                    const resolved = getEffectiveFeatureState(featureFlags, draft, feat.key, isTargetAdmin);
+                    const overrideVal = draft.featureOverrides?.[feat.key];
+                    const mode: "default" | "on" | "off" =
+                      overrideVal === true ? "on" : overrideVal === false ? "off" : "default";
+                    return (
+                      <div key={feat.key} className="admin-user-flag-item">
+                        <div>
+                          <strong>{feat.label}</strong>
+                          <small>
+                            Effective:{" "}
+                            <b className={resolved.allowed ? "flag-allowed" : "flag-blocked"}>
+                              {resolved.allowed ? "Allowed" : "Blocked"}
+                            </b>{" "}
+                            ({resolved.source})
+                          </small>
+                        </div>
+                        <div className="admin-tri-toggle" role="group" aria-label={`${feat.label} override`}>
+                          <button
+                            type="button"
+                            className={mode === "default" ? "active" : ""}
+                            onClick={() => setDraftFeatureOverride(feat.key, "default")}
+                          >
+                            Plan
+                          </button>
+                          <button
+                            type="button"
+                            className={mode === "on" ? "active is-on" : ""}
+                            onClick={() => setDraftFeatureOverride(feat.key, "on")}
+                          >
+                            Allow
+                          </button>
+                          <button
+                            type="button"
+                            className={mode === "off" ? "active is-off" : ""}
+                            onClick={() => setDraftFeatureOverride(feat.key, "off")}
+                          >
+                            Block
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
               <p className="save-status">{status}</p>
               <div className="button-pair">

@@ -3,6 +3,18 @@ import type { Timestamp } from "firebase/firestore";
 
 export type HighlightTag = "Ace" | "Rally" | "Winner" | "Match Point";
 
+export type PlanTier = "free" | "pro" | "elite";
+export type SubscriptionStatus = "active" | "trial" | "suspended";
+export type FeatureKey =
+  | "aiCamera"
+  | "aiAutoScore"
+  | "liveFeedUrl"
+  | "aiCoach"
+  | "social"
+  | "watchRemote"
+  | "shareCards"
+  | "voiceScoring";
+
 export type PlayerProfile = {
   id: string;
   name: string;
@@ -61,6 +73,9 @@ export type UserProfile = {
     tension: string;
     grip: string;
   };
+  plan?: PlanTier;
+  subscriptionStatus?: SubscriptionStatus;
+  featureOverrides?: Partial<Record<FeatureKey, boolean>>;
 };
 
 export type AdminUserProfile = UserProfile & {

@@ -16950,3 +16950,115 @@ input {
     grid-template-columns: 1fr;
   }
 }
+
+/* Per-User Subscription & Feature Override Controls in AdminScreen */
+.admin-sub-section {
+  display: grid;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(30, 43, 17, 0.1);
+}
+
+.admin-plan-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.admin-plan-row label {
+  display: grid;
+  gap: 6px;
+}
+
+.admin-plan-row label span {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #394332;
+}
+
+.admin-plan-row select {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(30, 43, 17, 0.16);
+  background: #f6f9ef;
+  color: #182019;
+  font: inherit;
+  font-weight: 700;
+}
+
+.admin-user-flags {
+  display: grid;
+  gap: 8px;
+}
+
+.admin-user-flag-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: #f6f9ef;
+  border: 1px solid rgba(30, 43, 17, 0.08);
+}
+
+.admin-user-flag-item > div:first-child {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.admin-user-flag-item strong {
+  font-size: 0.84rem;
+  color: #182019;
+}
+
+.admin-user-flag-item small {
+  font-size: 0.72rem;
+  color: rgba(30, 43, 17, 0.68);
+}
+
+.flag-allowed {
+  color: #166534;
+}
+
+.flag-blocked {
+  color: #b91c1c;
+}
+
+.admin-tri-toggle {
+  display: inline-grid;
+  grid-template-columns: repeat(3, auto);
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(30, 43, 17, 0.08);
+}
+
+.admin-tri-toggle button {
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: transparent;
+  color: #394332;
+  font-size: 0.74rem;
+  font-weight: 800;
+}
+
+.admin-tri-toggle button.active {
+  background: #ffffff;
+  color: #182019;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.admin-tri-toggle button.active.is-on {
+  background: #16220a;
+  color: #cdea5f;
+}
+
+.admin-tri-toggle button.active.is-off {
+  background: #dc2626;
+  color: #ffffff;
+}
