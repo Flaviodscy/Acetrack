@@ -109,6 +109,14 @@ import {
   type LiveBroadcast,
   type LivePlayByPlayItem
 } from "./backend/liveBroadcastRepository";
+import {
+  DEFAULT_FEATURE_FLAGS,
+  readLocalFeatureFlags,
+  saveFeatureFlags,
+  subscribeToFeatureFlags,
+  type AppFeatureFlags
+} from "./backend/featureFlagsRepository";
+import { listAiFeedbackSamples } from "./lib/aiFeedbackStore";
 import { AiCameraPanel } from "./components/AiCameraPanel";
 import { AiCompanionChat } from "./components/AiCompanionChat";
 import { CameraClipsSection } from "./components/CameraClipsSection";
@@ -283,6 +291,15 @@ export default function App() {
   const [cameraClipCount, setCameraClipCount] = useState(0);
   const [highlightsInitialTab, setHighlightsInitialTab] = useState<"cards" | "clips">("cards");
   const [broadcastBusy, setBroadcastBusy] = useState(false);
+  const [featureFlags, setFeatureFlags] = useState<AppFeatureFlags>(() => readLocalFeatureFlags());
+
+  useEffect(() => {
+    let unsub: (() => void) | undefined;
+    void subscribeToFeatureFlags((next) => setFeatureFlags(next)).then((fn) => {
+      unsub = fn;
+    });
+    return () => unsub?.();
+  }, []);
 
   useEffect(() => {
     listClips()
@@ -1606,9 +1623,16 @@ export default function App() {
     <main className={screen === "live" ? "app-shell is-live-shell" : "app-shell"}>
       <div className={`phone-frame ${screen === "live" ? "is-live" : ""}`}>
         <CourtLines />
+        {featureFlags.announcementBanner.trim() && (
+          <div className="global-announcement-banner" role="status">
+            <ShieldCheck size={15} />
+            <span>{featureFlags.announcementBanner.trim()}</span>
+          </div>
+        )}
         {screen === "home" && (
           <HomeScreen
             currentUserId={appUser?.id}
+            featureFlags={featureFlags}
             incomingChallenges={incomingChallenges}
             matchRecords={matchRecords}
             matchRecordsStatus={matchRecordsStatus}
@@ -1633,8 +1657,9 @@ export default function App() {
         )}
         {screen === "live" && matchMode === "playing" && (
           <LiveMatchScreen
-            aiCameraOpen={showAiCamera}
+            aiCameraOpen={showAiCamera && featureFlags.aiCamera}
             currentMatchId={currentMatchId}
+            featureFlags={featureFlags}
             isVoiceListening={isVoiceListening}
             liveBroadcastBusy={broadcastBusy}
             liveBroadcastUrl={liveBroadcastId ? getLiveBroadcastUrl(liveBroadcastId, liveBroadcastSnapshot) : ""}
@@ -1779,7 +1804,18 @@ export default function App() {
             onSignOut={signOutAccount}
           />
         )}
-        {screen === "admin" && isAdmin && <AdminScreen onAction={showMessage} />}
+        {screen === "admin" && isAdmin && (
+          <AdminScreen
+            adminEmail={appUser?.email || ADMIN_EMAIL}
+            featureFlags={featureFlags}
+            onAction={showMessage}
+            onSaveFeatureFlags={async (nextFlags) => {
+              const res = await saveFeatureFlags(nextFlags, appUser?.email || ADMIN_EMAIL);
+              setFeatureFlags(res.flags);
+              showMessage(res.mode === "firebase" ? "Feature controls synced live" : "Feature controls saved");
+            }}
+          />
+        )}
         {incomingChallenges.length > 0 && !challengeBannerDismissed && (
           <ChallengeBanner
             action={incomingChallenges[0]}
@@ -1788,7 +1824,7 @@ export default function App() {
             onDismiss={dismissIncomingAction}
           />
         )}
-        {screen !== "live" && <BottomNav active={screen} isAdmin={isAdmin} onNavigate={setScreen} />}
+        {screen !== "live" && <BottomNav active={screen} featureFlags={featureFlags} isAdmin={isAdmin} onNavigate={setScreen} />}
         {appMessage && <div className="toast">{appMessage}</div>}
         {showWatchSimulator && (
           <AppleWatchSimulator
@@ -1810,6 +1846,7 @@ export default function App() {
 
 function HomeScreen({
   currentUserId,
+  featureFlags,
   incomingChallenges,
   matchRecords,
   matchRecordsStatus,
@@ -1822,6 +1859,7 @@ function HomeScreen({
   onStartMatch
 }: {
   currentUserId?: string;
+  featureFlags: AppFeatureFlags;
   incomingChallenges: SocialAction[];
   matchRecords: MatchRecord[];
   matchRecordsStatus: string;
@@ -1856,9 +1894,9 @@ function HomeScreen({
       <h2 className="section-title">Get started</h2>
       <div className="start-grid">
         <InfoCard icon={Play} title="Start Match" value="Begin scoring" onClick={onStartMatch} />
-        <InfoCard icon={Video} title="AI Camera" value="Track & call lines" onClick={onOpenAiCamera} />
-        <InfoCard icon={Sparkles} title="AI Coach" value="Chat & gameplans" onClick={() => onNavigate("coach")} />
-        <InfoCard icon={Share2} title="Match Cards" value="Cards & clips" onClick={() => onNavigate("highlights")} />
+        {featureFlags.aiCamera && <InfoCard icon={Video} title="AI Camera" value="Track & call lines" onClick={onOpenAiCamera} />}
+        {featureFlags.aiCoach && <InfoCard icon={Sparkles} title="AI Coach" value="Chat & gameplans" onClick={() => onNavigate("coach")} />}
+        {featureFlags.shareCards && <InfoCard icon={Share2} title="Match Cards" value="Cards & clips" onClick={() => onNavigate("highlights")} />}
       </div>
 
       {incomingChallenges.length > 0 && (
@@ -2226,6 +2264,7 @@ function MatchSetupScreen({
 function LiveMatchScreen({
   aiCameraOpen,
   currentMatchId,
+  featureFlags,
   isVoiceListening,
   liveBroadcastBusy,
   liveBroadcastUrl,
@@ -2273,6 +2312,7 @@ function LiveMatchScreen({
 }: {
   aiCameraOpen: boolean;
   currentMatchId: string;
+  featureFlags: AppFeatureFlags;
   isVoiceListening: boolean;
   liveBroadcastBusy: boolean;
   liveBroadcastUrl: string;
@@ -2351,17 +2391,21 @@ function LiveMatchScreen({
           <button className={options.voiceEnabled ? "audio-toggle-active" : "audio-toggle-muted"} onClick={onVoiceRefereeToggle} title="Toggle Voice Umpire">
             {options.voiceEnabled ? <Mic size={14} /> : <MicOff size={14} />}
           </button>
-          <button className={aiCameraOpen ? "audio-toggle-active" : ""} onClick={onToggleAiCamera} title="AI Camera & Live Score">
-            <Video size={14} /> AI Score
-          </button>
-          <button
-            className={liveBroadcastUrl ? "audio-toggle-active is-live-feed-pill" : ""}
-            disabled={liveBroadcastBusy}
-            onClick={liveBroadcastUrl ? onCopyLiveLink : onGoLive}
-            title={liveBroadcastUrl ? "Copy Live Feed URL" : "Start Live Feed URL"}
-          >
-            <Radio size={14} /> {liveBroadcastUrl ? "Live URL" : "Go Live"}
-          </button>
+          {featureFlags.aiCamera && (
+            <button className={aiCameraOpen ? "audio-toggle-active" : ""} onClick={onToggleAiCamera} title="AI Camera & Live Score">
+              <Video size={14} /> AI Score
+            </button>
+          )}
+          {featureFlags.liveFeedUrl && (
+            <button
+              className={liveBroadcastUrl ? "audio-toggle-active is-live-feed-pill" : ""}
+              disabled={liveBroadcastBusy}
+              onClick={liveBroadcastUrl ? onCopyLiveLink : onGoLive}
+              title={liveBroadcastUrl ? "Copy Live Feed URL" : "Start Live Feed URL"}
+            >
+              <Radio size={14} /> {liveBroadcastUrl ? "Live URL" : "Go Live"}
+            </button>
+          )}
           <button onClick={onNewMatch}><Play size={14} /> New</button>
           <button onClick={onExit}><LogOut size={14} /> Exit</button>
           <button className="danger" onClick={onEndMatch}><Trophy size={14} /> End</button>
@@ -4371,8 +4415,55 @@ function AccountScreen({
   );
 }
 
-function AdminScreen({ onAction }: { onAction: (message: string) => void }) {
+function AdminScreen({
+  adminEmail,
+  featureFlags,
+  onAction,
+  onSaveFeatureFlags
+}: {
+  adminEmail: string;
+  featureFlags: AppFeatureFlags;
+  onAction: (message: string) => void;
+  onSaveFeatureFlags: (next: AppFeatureFlags) => Promise<void>;
+}) {
   const [profiles, setProfiles] = useState<AdminUserProfile[]>([]);
+  const [bannerDraft, setBannerDraft] = useState(featureFlags.announcementBanner || "");
+  const [savingFlags, setSavingFlags] = useState(false);
+  const aiSamples = useMemo(() => listAiFeedbackSamples(), [featureFlags.updatedAt]);
+
+  useEffect(() => {
+    setBannerDraft(featureFlags.announcementBanner || "");
+  }, [featureFlags.announcementBanner]);
+
+  async function toggleFlag(key: keyof Omit<AppFeatureFlags, "announcementBanner" | "updatedAt" | "updatedBy">) {
+    setSavingFlags(true);
+    try {
+      await onSaveFeatureFlags({ ...featureFlags, [key]: !featureFlags[key] });
+    } finally {
+      setSavingFlags(false);
+    }
+  }
+
+  async function saveBanner() {
+    setSavingFlags(true);
+    try {
+      await onSaveFeatureFlags({ ...featureFlags, announcementBanner: bannerDraft.trim() });
+    } finally {
+      setSavingFlags(false);
+    }
+  }
+
+  function exportAiSamples() {
+    const samples = listAiFeedbackSamples();
+    const blob = new Blob([JSON.stringify(samples, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `acetrack-ai-feedback-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onAction(`Exported ${samples.length} AI feedback sample${samples.length === 1 ? "" : "s"}`);
+  }
   const [selectedId, setSelectedId] = useState("");
   const [draft, setDraft] = useState<UserProfile | undefined>();
   const [newUserDraft, setNewUserDraft] = useState<UserProfile>(() => createBlankManagedProfile());
@@ -4520,10 +4611,86 @@ function AdminScreen({ onAction }: { onAction: (message: string) => void }) {
   return (
     <section className="screen content admin-screen">
       <header className="simple-header admin-header">
-        <p className="eyebrow"><ShieldCheck size={15} /> Admin</p>
-        <h1>User management.</h1>
-        <p>Manage AceTrack player profiles and support accounts.</p>
+        <p className="eyebrow"><ShieldCheck size={15} /> Super Admin · {adminEmail}</p>
+        <h1>Control center.</h1>
+        <p>Toggle app features live, broadcast announcements, export AI training data, and manage player accounts.</p>
       </header>
+
+      <article className="admin-controls-card">
+        <div className="section-row">
+          <div>
+            <p className="eyebrow">Feature Controls</p>
+            <h2>Live App Switches</h2>
+          </div>
+          <button
+            className="ghost-button"
+            disabled={savingFlags}
+            onClick={() => onSaveFeatureFlags({ ...DEFAULT_FEATURE_FLAGS })}
+          >
+            Reset all ON
+          </button>
+        </div>
+
+        <div className="admin-flag-grid">
+          {(
+            [
+              ["aiCamera", "AI Camera & Vision", "Rear camera, stream URL & court calibration"],
+              ["aiAutoScore", "AI Live Auto-Score", "Automatic point scoring on line calls"],
+              ["liveFeedUrl", "Live Feed URL & Video", "Shareable spectator link + WebRTC video"],
+              ["aiCoach", "AI Coach Chat", "Coach tab, match analysis & practice plans"],
+              ["social", "Social & Nearby GPS", "Friends, challenges, GPS & tennis courts"],
+              ["watchRemote", "Apple Watch Remote", "Wrist scoring remote & watch simulator"],
+              ["shareCards", "Share Cards & Clips", "Match posters & highlight replay clips"],
+              ["voiceScoring", "Voice Umpire & Mic", "Hands-free voice commands & audio calls"]
+            ] as const
+          ).map(([key, label, desc]) => {
+            const enabled = Boolean(featureFlags[key]);
+            return (
+              <button
+                key={key}
+                type="button"
+                className={enabled ? "admin-flag-row is-on" : "admin-flag-row is-off"}
+                disabled={savingFlags}
+                onClick={() => toggleFlag(key)}
+              >
+                <div>
+                  <strong>{label}</strong>
+                  <small>{desc}</small>
+                </div>
+                <span className={enabled ? "admin-flag-pill is-on" : "admin-flag-pill is-off"}>
+                  {enabled ? "ON" : "OFF"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="admin-banner-editor">
+          <label htmlFor="admin-banner-input">Global announcement banner (leave empty to hide)</label>
+          <div className="admin-banner-row">
+            <input
+              id="admin-banner-input"
+              type="text"
+              value={bannerDraft}
+              onChange={(e) => setBannerDraft(e.target.value)}
+              placeholder="e.g. Weekend tournament starts Saturday at 9 AM!"
+            />
+            <button className="hero-action compact" disabled={savingFlags} onClick={saveBanner}>
+              Save Banner
+            </button>
+          </div>
+        </div>
+
+        <div className="admin-ai-data-row">
+          <div>
+            <strong>AI Training Feedback Loop</strong>
+            <small>{aiSamples.length} labeled correction sample{aiSamples.length === 1 ? "" : "s"} collected on this device</small>
+          </div>
+          <button className="ghost-button" onClick={exportAiSamples}>
+            <Download size={16} /> Export JSON
+          </button>
+        </div>
+      </article>
 
       <div className="admin-stats">
         <Metric label="Profiles" value={String(profiles.length)} />
@@ -4958,10 +5125,26 @@ function Metric({ label, value, delta }: { label: string; value: string; delta?:
   return <div className="metric"><span>{label}</span><strong>{value}</strong>{delta && <em>{delta}</em>}</div>;
 }
 
-function BottomNav({ active, isAdmin, onNavigate }: { active: Screen; isAdmin: boolean; onNavigate: (screen: Screen) => void }) {
+function BottomNav({
+  active,
+  featureFlags,
+  isAdmin,
+  onNavigate
+}: {
+  active: Screen;
+  featureFlags: AppFeatureFlags;
+  isAdmin: boolean;
+  onNavigate: (screen: Screen) => void;
+}) {
+  const filteredNav = navItems.filter((item) => {
+    if (item.screen === "coach" && !featureFlags.aiCoach) return false;
+    if (item.screen === "social" && !featureFlags.social) return false;
+    if (item.screen === "highlights" && !featureFlags.shareCards) return false;
+    return true;
+  });
   const visibleItems = isAdmin
-    ? [...navItems, { screen: "admin" as Screen, label: "Admin", icon: ShieldCheck }]
-    : navItems;
+    ? [...filteredNav, { screen: "admin" as Screen, label: "Admin", icon: ShieldCheck }]
+    : filteredNav;
 
   return (
     <nav className="bottom-nav" style={{ gridTemplateColumns: `repeat(${visibleItems.length}, minmax(0, 1fr))` }}>
