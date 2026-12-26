@@ -2620,7 +2620,7 @@ export default function App() {
             profile={displayProfile}
             progression={progression}
             profileSaveStatus={profileSaveStatus}
-            userEmail={appUser?.email}
+            userEmail={appUser?.email ?? undefined}
             userId={appUser?.id}
             onAction={showMessage}
             onInstallApp={pwa.promptInstall}
@@ -5643,7 +5643,7 @@ function ProfileScreen({
   profile: UserProfile;
   progression: MatchProgression;
   profileSaveStatus: string;
-  userEmail?: string;
+  userEmail?: string | null;
   userId?: string;
   onAction: (message: string) => void;
   onInstallApp?: () => Promise<boolean>;
