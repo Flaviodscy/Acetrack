@@ -20549,67 +20549,7 @@ a,
   }
 }
 
-/* Accessibility: Dark Mode baseline semantic surfaces */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #161b12;
-    --soft: #1e2519;
-    --mint: #212c1a;
-    --line: rgba(205, 234, 95, 0.16);
-    --text-soft: #b6c2a8;
-    --accent-text: #cdea5f;
-    color: #eef4e5;
-    background: #0f140c;
-  }
 
-  .tennis-news-card,
-  .tennis-news-modal {
-    background: #1a2115;
-    border-color: rgba(205, 234, 95, 0.16);
-    color: #eef4e5;
-  }
-
-  .tennis-news-title-group,
-  .tennis-news-item {
-    color: #eef4e5;
-  }
-
-  .tennis-news-item {
-    background: #222b1c;
-    border-color: rgba(205, 234, 95, 0.12);
-  }
-
-  .tennis-news-source {
-    background: rgba(205, 234, 95, 0.16);
-    color: #d9f17a;
-  }
-
-  .tennis-news-time,
-  .tennis-news-muted {
-    color: #b6c2a8;
-  }
-
-  .news-filter-chip {
-    background: #222b1c;
-    border-color: rgba(205, 234, 95, 0.18);
-    color: #dbe5ce;
-  }
-
-  .news-filter-chip.active {
-    background: var(--accent);
-    color: #182012;
-  }
-
-  .tripod-setup-cta {
-    background: #222b1c;
-    color: #eef4e5;
-    border-color: rgba(205, 234, 95, 0.28);
-  }
-
-  .tripod-setup-cta strong {
-    color: #eef4e5;
-  }
-}
 
 
 /* === COMPETITOR-BEATING UPGRADE: CAREER H2H, OPEN MATCHES, NTRP, STRING HEALTH, CHECK-INS === */
@@ -21343,38 +21283,7 @@ a,
   text-underline-offset: 2px;
 }
 
-@media (prefers-color-scheme: dark) {
-  .court-weather-card {
-    background: #1a2115;
-    border-color: rgba(205, 234, 95, 0.16);
-  }
 
-  .court-weather-title,
-  .court-weather-temp,
-  .court-weather-metrics {
-    color: #eef4e5;
-  }
-
-  .court-weather-refresh {
-    background: #222b1c;
-    color: #dbe5ce;
-  }
-
-  .court-weather-badge.is-good {
-    background: rgba(205, 234, 95, 0.18);
-    color: #d9f17a;
-  }
-
-  .court-weather-badge.is-windy {
-    background: rgba(250, 204, 21, 0.18);
-    color: #fde68a;
-  }
-
-  .court-weather-badge.is-rain {
-    background: rgba(96, 165, 250, 0.18);
-    color: #bfdbfe;
-  }
-}
 
 
 /* === COMPETITOR-BEATING UPGRADE: CAREER H2H, OPEN MATCHES, NTRP, STRING HEALTH, CHECK-INS === */
@@ -22098,29 +22007,7 @@ a,
   font-weight: 800;
 }
 
-@media (prefers-color-scheme: dark) {
-  .pro-live-card {
-    background: #1a2115;
-    border-color: rgba(205, 234, 95, 0.16);
-  }
 
-  .pro-live-title,
-  .pro-live-row,
-  .pro-score-cell.is-game {
-    color: #eef4e5;
-  }
-
-  .pro-live-item {
-    background: #222b1c;
-    border-color: rgba(205, 234, 95, 0.12);
-  }
-
-  .pro-live-status,
-  .pro-score-cell.is-point {
-    background: rgba(205, 234, 95, 0.18);
-    color: #d9f17a;
-  }
-}
 
 
 /* === TRACKS 1–4: OFFLINE BANNER, DEEP-LINK INVITE, FLEX LADDERS, PRO CHECKOUT === */
@@ -22522,20 +22409,17 @@ a,
   gap: 8px;
 }
 
-@media (prefers-color-scheme: dark) {
-  .pro-rankings-card {
-    background: #1a2115;
-    border-color: rgba(205, 234, 95, 0.16);
-  }
 
-  .pro-ranking-row,
-  .pro-h2h-inputs input,
-  .pro-h2h-result {
-    background: #222b1c;
-    border-color: rgba(205, 234, 95, 0.14);
-  }
 
-  .pro-ranking-name {
-    color: #eef4e5;
-  }
+.pro-upgrade-card .pro-perks-list li,
+.pro-upgrade-card .pro-perks-list li span {
+  color: #f4fae4 !important;
+}
+
+.flex-ladder-section > .section-row {
+  grid-column: auto !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  margin-top: 0 !important;
 }
