@@ -43,3 +43,7 @@ npm run dev
 npm test
 npm run build
 ```
+
+## Future Rating Integration Note
+
+- **UTR Engage API**: Partner-only API requiring commercial approval (and possible \$250 application fee). Not integrated yet; it is the future path for syncing user UTR ratings and submitting verified match results.

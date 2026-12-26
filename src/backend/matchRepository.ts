@@ -36,6 +36,137 @@ export async function saveMatchRecords(records: MatchRecord[]) {
   return { mode: "local" as const, savedUserIds: cleanRecords.map((record) => record.userId) };
 }
 
+export async function updateMatchRecord(
+  userId: string,
+  recordId: string,
+  patch: {
+    players?: [string, string];
+    finalScore?: string;
+    createdAt?: string;
+    winner?: string;
+    status?: "completed" | "in_progress";
+  }
+): Promise<{ mode: BackendMode; record?: MatchRecord }> {
+  const existing = readLocalMatches();
+  let updatedRecord: MatchRecord | undefined;
+
+  const nextLocal = existing.map((item) => {
+    if (item.id === recordId && item.userId === userId) {
+      const nextPlayers: [string, string] = patch.players
+        ? [patch.players[0].trim() || item.players[0], patch.players[1].trim() || item.players[1]]
+        : item.players;
+      const nextWinner =
+        patch.winner !== undefined
+          ? patch.winner.trim() || undefined
+          : item.winner === item.players[0]
+            ? nextPlayers[0]
+            : item.winner === item.players[1]
+              ? nextPlayers[1]
+              : item.winner;
+      updatedRecord = stripUndefined({
+        ...item,
+        players: nextPlayers,
+        finalScore: patch.finalScore !== undefined ? patch.finalScore.trim() || item.finalScore : item.finalScore,
+        createdAt: patch.createdAt || item.createdAt,
+        winner: nextWinner,
+        status: patch.status ?? item.status ?? "completed",
+        scoringState: {
+          ...item.scoringState,
+          players: nextPlayers
+        }
+      }) as MatchRecord;
+      return updatedRecord;
+    }
+    return item;
+  });
+
+  window.localStorage.setItem(LOCAL_MATCHES_KEY, JSON.stringify(nextLocal));
+
+  const db = await getFirebaseDb();
+  if (db) {
+    try {
+      const { doc, getDoc, setDoc } = await import("firebase/firestore");
+      const ref = doc(db, "users", userId, "matches", recordId);
+      if (!updatedRecord) {
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          const remoteItem = { ...(snap.data() as MatchRecord), id: snap.id };
+          const nextPlayers: [string, string] = patch.players
+            ? [patch.players[0].trim() || remoteItem.players[0], patch.players[1].trim() || remoteItem.players[1]]
+            : remoteItem.players;
+          updatedRecord = stripUndefined({
+            ...remoteItem,
+            players: nextPlayers,
+            finalScore: patch.finalScore !== undefined ? patch.finalScore.trim() || remoteItem.finalScore : remoteItem.finalScore,
+            createdAt: patch.createdAt || remoteItem.createdAt,
+            winner: patch.winner !== undefined ? patch.winner.trim() || undefined : remoteItem.winner,
+            status: patch.status ?? remoteItem.status ?? "completed",
+            scoringState: {
+              ...remoteItem.scoringState,
+              players: nextPlayers
+            }
+          }) as MatchRecord;
+          saveLocalMatches([updatedRecord]);
+        }
+      }
+      if (updatedRecord) {
+        await setDoc(ref, stripUndefined(updatedRecord) as MatchRecord);
+        return { mode: "firebase", record: updatedRecord };
+      }
+    } catch (error) {
+      console.warn("Firebase match update unavailable; updated locally.", error);
+    }
+  }
+
+  return { mode: "local", record: updatedRecord };
+}
+
+export async function deleteMatchRecord(userId: string, recordId: string): Promise<{ mode: BackendMode }> {
+  const remaining = readLocalMatches().filter((item) => !(item.id === recordId && item.userId === userId));
+  window.localStorage.setItem(LOCAL_MATCHES_KEY, JSON.stringify(remaining));
+
+  const db = await getFirebaseDb();
+  if (db) {
+    try {
+      const { deleteDoc, doc } = await import("firebase/firestore");
+      await deleteDoc(doc(db, "users", userId, "matches", recordId));
+      return { mode: "firebase" };
+    } catch (error) {
+      console.warn("Firebase match delete unavailable; deleted locally.", error);
+    }
+  }
+
+  return { mode: "local" };
+}
+
+export async function migrateGuestMatchesToUser(fromUserId: string, toUserId: string): Promise<MatchRecord[]> {
+  if (!fromUserId || !toUserId || fromUserId === toUserId) return [];
+  const allLocal = readLocalMatches();
+  const toMigrate = allLocal.filter((record) => record.userId === fromUserId);
+  if (!toMigrate.length) return [];
+
+  const migrated = toMigrate.map((record) =>
+    stripUndefined({
+      ...record,
+      userId: toUserId,
+      participantUserIds: Array.from(
+        new Set([...(record.participantUserIds ?? []).filter((id) => id !== fromUserId), toUserId])
+      ),
+      sideUserIds: record.sideUserIds
+        ? ([
+            record.sideUserIds[0] === fromUserId ? toUserId : record.sideUserIds[0],
+            record.sideUserIds[1] === fromUserId ? toUserId : record.sideUserIds[1]
+          ] as [string, string])
+        : [toUserId, ""]
+    }) as MatchRecord
+  );
+
+  const others = allLocal.filter((record) => record.userId !== fromUserId);
+  window.localStorage.setItem(LOCAL_MATCHES_KEY, JSON.stringify([...migrated, ...others].slice(0, 50)));
+  await saveMatchRecords(migrated);
+  return migrated;
+}
+
 export async function listRecentMatchRecords() {
   const db = await getFirebaseDb();
   const localRecords = readLocalMatches();

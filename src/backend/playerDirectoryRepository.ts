@@ -11,6 +11,7 @@ export type PlayerDirectoryProfile = {
   portrait: string;
   rating: string;
   searchName: string;
+  skillLevel?: string;
   updatedAt: string;
 };
 
@@ -48,7 +49,15 @@ export async function searchPlayerDirectoryProfiles(term: string, currentUserId?
       return profile ? [profile] : [];
     })
     .filter((profile) => profile.id !== currentUserId)
-    .filter((profile) => profile.searchName.includes(normalizedTerm))
+    .filter((profile) => {
+      const normalizedLocation = normalizeSearchTerm(profile.location);
+      const normalizedSkill = normalizeSearchTerm(profile.skillLevel || "");
+      return (
+        profile.searchName.includes(normalizedTerm) ||
+        normalizedLocation.includes(normalizedTerm) ||
+        (normalizedSkill && normalizedSkill.includes(normalizedTerm))
+      );
+    })
     .sort((a, b) => getSearchRank(a, normalizedTerm) - getSearchRank(b, normalizedTerm) || a.name.localeCompare(b.name))
     .slice(0, 8);
 }
@@ -64,6 +73,7 @@ function createDirectoryProfile(userId: string, profile: UserProfile): PlayerDir
     portrait: profile.portrait,
     rating: profile.rating,
     searchName: normalizeSearchTerm(profile.name),
+    skillLevel: profile.skillLevel,
     updatedAt: new Date().toISOString()
   };
 }
@@ -84,6 +94,7 @@ function toDirectoryProfile(id: string, data: Record<string, unknown>): PlayerDi
     portrait,
     rating: typeof data.rating === "string" ? data.rating : "0 pts",
     searchName: typeof data.searchName === "string" ? data.searchName : normalizeSearchTerm(name),
+    skillLevel: typeof data.skillLevel === "string" ? data.skillLevel : undefined,
     updatedAt: typeof data.updatedAt === "string" ? data.updatedAt : ""
   };
 }

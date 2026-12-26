@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { BarChart3, ChevronDown, ChevronUp } from "lucide-react";
 import type { MatchState } from "../lib/tennisScoring";
 import type { MatchStatsInput } from "../backend/createMatchRecord";
+import type { ServeStats } from "../types/domain";
 import { getLiveStats } from "../lib/liveStats";
 
 function pct(num: number, den: number): string {
@@ -12,10 +13,12 @@ function pct(num: number, den: number): string {
 export function LiveStatsCard({
   match,
   matchStats,
+  serveStats,
   momentumChart
 }: {
   match: MatchState;
   matchStats: MatchStatsInput;
+  serveStats?: ServeStats;
   momentumChart?: ReactNode;
 }) {
   const [open, setOpen] = useState(() =>
@@ -27,6 +30,26 @@ export function LiveStatsCard({
     stats.currentStreak.side !== undefined && stats.currentStreak.length > 0
       ? `${match.players[stats.currentStreak.side]} ×${stats.currentStreak.length}`
       : "–";
+
+  const firstServePct: [string, string] = serveStats
+    ? [
+        pct(serveStats.firstServesIn[0], serveStats.firstServesTotal[0]),
+        pct(serveStats.firstServesIn[1], serveStats.firstServesTotal[1])
+      ]
+    : ["–", "–"];
+  const firstServeWonPct: [string, string] = serveStats
+    ? [
+        pct(serveStats.firstServePointsWon[0], serveStats.firstServesIn[0]),
+        pct(serveStats.firstServePointsWon[1], serveStats.firstServesIn[1])
+      ]
+    : ["–", "–"];
+  const secondServeWonPct: [string, string] = serveStats
+    ? [
+        pct(serveStats.secondServePointsWon[0], serveStats.secondServesIn[0]),
+        pct(serveStats.secondServePointsWon[1], serveStats.secondServesIn[1])
+      ]
+    : ["–", "–"];
+  const doubleFaults: [number, number] = serveStats?.doubleFaults ?? matchStats.doubleFaults ?? [0, 0];
 
   return (
     <article className="live-stats-card">
@@ -58,8 +81,23 @@ export function LiveStatsCard({
               <strong>{stats.pointsWon[1]}</strong>
             </div>
             <div className="live-stat-row">
+              <strong>{firstServePct[0]}</strong>
+              <span>1st serve in</span>
+              <strong>{firstServePct[1]}</strong>
+            </div>
+            <div className="live-stat-row">
+              <strong>{firstServeWonPct[0]}</strong>
+              <span>1st serve won</span>
+              <strong>{firstServeWonPct[1]}</strong>
+            </div>
+            <div className="live-stat-row">
+              <strong>{secondServeWonPct[0]}</strong>
+              <span>2nd serve won</span>
+              <strong>{secondServeWonPct[1]}</strong>
+            </div>
+            <div className="live-stat-row">
               <strong>{pct(stats.servePointsWon[0], stats.servePointsPlayed[0])}</strong>
-              <span>Serve pts won</span>
+              <span>Total serve won</span>
               <strong>{pct(stats.servePointsWon[1], stats.servePointsPlayed[1])}</strong>
             </div>
             <div className="live-stat-row">
@@ -71,6 +109,11 @@ export function LiveStatsCard({
               <strong>{stats.aces[0]}</strong>
               <span>Aces</span>
               <strong>{stats.aces[1]}</strong>
+            </div>
+            <div className="live-stat-row">
+              <strong>{doubleFaults[0]}</strong>
+              <span>Double faults</span>
+              <strong>{doubleFaults[1]}</strong>
             </div>
             <div className="live-stat-row">
               <strong>{stats.winners[0]}</strong>

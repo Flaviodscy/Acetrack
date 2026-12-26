@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { renderSVG } from "uqr";
 import { Check, Copy, Link2, Lock, Radio, Share2, Smartphone, Video, Watch, X } from "lucide-react";
 import { formatPairCode, normalizePairCode, redeemRemotePairCode, type RedeemedRemoteSession } from "../backend/matchRemoteRepository";
@@ -32,10 +32,16 @@ export function TripodPairingModal({
   const [joining, setJoining] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
+  useEffect(() => {
+    if (initialMode === "host" && pairCode) {
+      setMode("host");
+    }
+  }, [initialMode, pairCode]);
+
   const qrSvg = useMemo(() => {
     if (!remoteUrl) return "";
     try {
-      return renderSVG(remoteUrl, { ecc: "M", border: 1 });
+      return renderSVG(remoteUrl, { ecc: "M", border: 3 });
     } catch {
       return "";
     }
@@ -172,9 +178,15 @@ export function TripodPairingModal({
               <span>Tripod Pairing Code</span>
               <input
                 id="tripod-pair-code-input"
+                name="tripod-pair-code"
                 type="text"
                 inputMode="numeric"
-                autoComplete="one-time-code"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                data-1p-ignore="true"
+                data-lpignore="true"
                 autoFocus
                 maxLength={7}
                 placeholder="482 915"

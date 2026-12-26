@@ -1,6 +1,6 @@
-import { getFirebaseAuth, isFirebaseConfigured } from "./firebaseClient";
+import { getFirebaseAuth, getFirebaseDb, isFirebaseConfigured } from "./firebaseClient";
 import { safeRandomId } from "../lib/safeId";
-import type { User } from "firebase/auth";
+import type { ActionCodeSettings, User } from "firebase/auth";
 
 const LOCAL_USER_KEY = "acetrack:local-user-id";
 const AUTH_STATE_TIMEOUT_MS = 1600;
@@ -8,13 +8,59 @@ const FIREBASE_AUTH_TIMEOUT_MS = 12000;
 
 export type AppUser = {
   email?: string | null;
+  emailVerified?: boolean;
   id: string;
   isAnonymous: boolean;
   mode: "firebase" | "local";
 };
 
 function mapFirebaseUser(user: User): AppUser {
-  return { email: user.email, id: user.uid, isAnonymous: user.isAnonymous, mode: "firebase" };
+  return {
+    email: user.email,
+    emailVerified: Boolean(user.emailVerified),
+    id: user.uid,
+    isAnonymous: user.isAnonymous,
+    mode: "firebase"
+  };
+}
+
+function getPublicAuthReturnUrl(): string {
+  if (typeof window === "undefined") return "https://acetrack-skln.vercel.app/account";
+  const { origin, hostname } = window.location;
+  if (/^acetrack-skln-[a-z0-9-]+-flavios-projects-[a-z0-9]+\.vercel\.app$/i.test(hostname)) {
+    return "https://acetrack-skln.vercel.app/account";
+  }
+  return `${origin}/account`;
+}
+
+function getActionCodeSettings(): ActionCodeSettings {
+  return {
+    url: getPublicAuthReturnUrl(),
+    handleCodeInApp: false
+  };
+}
+
+async function trySendBrandedAuthEmail(type: "reset" | "verify", email: string): Promise<boolean> {
+  if (typeof fetch === "undefined") return false;
+  try {
+    const res = await fetch("/api/auth-email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type,
+        email: normalizeEmail(email),
+        appOrigin:
+          typeof window !== "undefined" && !window.location.hostname.includes("flavios-projects")
+            ? window.location.origin
+            : "https://acetrack-skln.vercel.app"
+      })
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { delivered?: boolean };
+    return Boolean(data?.delivered);
+  } catch {
+    return false;
+  }
 }
 
 export async function getSignedInAppUser(): Promise<AppUser | undefined> {
@@ -95,13 +141,52 @@ export async function createEmailAccount(email: string, password: string): Promi
   const auth = await getFirebaseAuth();
   if (!auth) return getLocalUser();
 
-  const { createUserWithEmailAndPassword, EmailAuthProvider, linkWithCredential } = await import("firebase/auth");
+  const { createUserWithEmailAndPassword, EmailAuthProvider, linkWithCredential, sendEmailVerification } =
+    await import("firebase/auth");
   const normalizedEmail = normalizeEmail(email);
   const emailCredential = EmailAuthProvider.credential(normalizedEmail, password);
   const credential = auth.currentUser?.isAnonymous
-    ? await withAuthTimeout(linkWithCredential(auth.currentUser, emailCredential), "Account creation")
+    ? await withAuthTimeout(linkWithCredential(auth.currentUser, emailCredential), "Account upgrade")
     : await withAuthTimeout(createUserWithEmailAndPassword(auth, normalizedEmail, password), "Account creation");
+
+  // Send verification email automatically (prefer branded sender, fall back to Firebase)
+  if (!credential.user.emailVerified && credential.user.email) {
+    const brandedSent = await trySendBrandedAuthEmail("verify", credential.user.email);
+    if (!brandedSent) {
+      await sendEmailVerification(credential.user, getActionCodeSettings()).catch(async (err) => {
+        const code = typeof err === "object" && err && "code" in err ? String((err as { code?: string }).code) : "";
+        if (code === "auth/unauthorized-continue-uri" || code === "auth/invalid-continue-uri") {
+          await sendEmailVerification(credential.user).catch(() => undefined);
+          return;
+        }
+        console.warn("Could not send initial verification email:", err);
+      });
+    }
+  }
+
   return mapFirebaseUser(credential.user);
+}
+
+export async function resendVerificationEmail(): Promise<void> {
+  const auth = await getFirebaseAuth();
+  if (!auth?.currentUser) {
+    throw new Error("Sign in to a registered account first.");
+  }
+  const userEmail = auth.currentUser.email;
+  if (userEmail) {
+    const brandedSent = await trySendBrandedAuthEmail("verify", userEmail);
+    if (brandedSent) return;
+  }
+  const { sendEmailVerification } = await import("firebase/auth");
+  await withAuthTimeout(sendEmailVerification(auth.currentUser, getActionCodeSettings()), "Verification email");
+}
+
+export async function reloadCurrentAppUser(): Promise<AppUser | undefined> {
+  if (!isFirebaseConfigured()) return getLocalUser();
+  const auth = await getFirebaseAuth();
+  if (!auth?.currentUser) return undefined;
+  await auth.currentUser.reload();
+  return mapFirebaseUser(auth.currentUser);
 }
 
 export async function signInWithEmail(email: string, password: string): Promise<AppUser> {
@@ -114,11 +199,115 @@ export async function signInWithEmail(email: string, password: string): Promise<
 }
 
 export async function sendPasswordReset(email: string) {
+  const normalized = normalizeEmail(email);
+  const brandedSent = await trySendBrandedAuthEmail("reset", normalized);
+  if (brandedSent) return;
+
   const auth = await getFirebaseAuth();
   if (!auth) return;
 
   const { sendPasswordResetEmail } = await import("firebase/auth");
-  await withAuthTimeout(sendPasswordResetEmail(auth, normalizeEmail(email)), "Password reset");
+  try {
+    await withAuthTimeout(sendPasswordResetEmail(auth, normalized, getActionCodeSettings()), "Password reset");
+  } catch (err) {
+    const code = typeof err === "object" && err && "code" in err ? String((err as { code?: string }).code) : "";
+    if (code === "auth/unauthorized-continue-uri" || code === "auth/invalid-continue-uri") {
+      await withAuthTimeout(sendPasswordResetEmail(auth, normalized), "Password reset");
+      return;
+    }
+    throw err;
+  }
+}
+
+export async function verifyResetCode(oobCode: string): Promise<string> {
+  const auth = await getFirebaseAuth();
+  if (!auth) throw new Error("Authentication service is unavailable.");
+  const { verifyPasswordResetCode } = await import("firebase/auth");
+  return withAuthTimeout(verifyPasswordResetCode(auth, oobCode), "Verify reset link");
+}
+
+export async function completePasswordReset(oobCode: string, newPassword: string): Promise<void> {
+  const auth = await getFirebaseAuth();
+  if (!auth) throw new Error("Authentication service is unavailable.");
+  const { confirmPasswordReset } = await import("firebase/auth");
+  await withAuthTimeout(confirmPasswordReset(auth, oobCode, newPassword), "Reset password");
+}
+
+export async function applyEmailVerificationCode(oobCode: string): Promise<void> {
+  const auth = await getFirebaseAuth();
+  if (!auth) throw new Error("Authentication service is unavailable.");
+  const { applyActionCode } = await import("firebase/auth");
+  await withAuthTimeout(applyActionCode(auth, oobCode), "Verify email");
+  if (auth.currentUser) {
+    await auth.currentUser.reload().catch(() => undefined);
+  }
+}
+
+export async function deleteCurrentAccount(passwordForReauth?: string): Promise<void> {
+  if (!isFirebaseConfigured()) {
+    clearLocalUserStorage();
+    return;
+  }
+
+  const auth = await getFirebaseAuth();
+  const user = auth?.currentUser;
+  if (!auth || !user) {
+    clearLocalUserStorage();
+    return;
+  }
+
+  const uid = user.uid;
+
+  // If password supplied for re-authentication, re-auth before deleting Firestore & Auth user
+  if (passwordForReauth && user.email && !user.isAnonymous) {
+    const { EmailAuthProvider, reauthenticateWithCredential } = await import("firebase/auth");
+    const cred = EmailAuthProvider.credential(user.email, passwordForReauth);
+    await withAuthTimeout(reauthenticateWithCredential(user, cred), "Re-authentication");
+  }
+
+  // Delete user's Firestore data (matches, profile, public profile & location)
+  const db = await getFirebaseDb();
+  if (db) {
+    try {
+      const { collection, deleteDoc, doc, getDocs } = await import("firebase/firestore");
+      const matchesSnap = await getDocs(collection(db, "users", uid, "matches")).catch(() => undefined);
+      if (matchesSnap) {
+        await Promise.all(matchesSnap.docs.map((d) => deleteDoc(d.ref).catch(() => undefined)));
+      }
+      await Promise.all([
+        deleteDoc(doc(db, "users", uid, "profile", "main")).catch(() => undefined),
+        deleteDoc(doc(db, "publicProfiles", uid)).catch(() => undefined),
+        deleteDoc(doc(db, "publicLocations", uid)).catch(() => undefined)
+      ]);
+    } catch (err) {
+      console.warn("Partial cleanup of user Firestore docs before auth delete:", err);
+    }
+  }
+
+  const { deleteUser } = await import("firebase/auth");
+  await withAuthTimeout(deleteUser(user), "Delete account");
+  clearLocalUserStorage(uid);
+}
+
+function clearLocalUserStorage(uid?: string) {
+  try {
+    window.localStorage.removeItem(LOCAL_USER_KEY);
+    window.localStorage.removeItem("acetrack:profile");
+    if (uid) {
+      const raw = window.localStorage.getItem("acetrack:match-records");
+      if (raw) {
+        const list = JSON.parse(raw) as Array<{ userId?: string }>;
+        window.localStorage.setItem(
+          "acetrack:match-records",
+          JSON.stringify(list.filter((item) => item.userId !== uid))
+        );
+      }
+    } else {
+      window.localStorage.removeItem("acetrack:match-records");
+    }
+  } catch {
+    // Ignore storage cleanup errors
+  }
 }
 
 export async function signOutAppUser() {

@@ -389,7 +389,7 @@ export function RemoteControlScreen({
             {/* Interactive Viewfinder + 4-Corner Remote Calibration */}
             <section
               ref={stageRef}
-              className={`remote-viewfinder ${hasVideoStream ? "has-video" : ""} ${isLocked ? "is-locked" : ""}`}
+              className={`remote-viewfinder ${hasVideoStream ? "has-video" : ""} ${isLocked ? "is-locked" : ""} ${!aiCameraActive ? "is-camera-off" : ""}`}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}

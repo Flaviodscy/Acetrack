@@ -14,6 +14,7 @@ import {
 } from "../lib/aiCompanion";
 import { getPointDisplay } from "../lib/tennisScoring";
 import { safeRandomId } from "../lib/safeId";
+import { CoachingTipsCard } from "./TennisNewsCard";
 
 const STORAGE_KEY = "acetrack:ai-companion-messages";
 const MAX_MESSAGES = 40;
@@ -261,6 +262,8 @@ export function AiCompanionChat({
             </div>
           )}
         </aside>
+
+        <CoachingTipsCard />
 
         <div className="coach-chat-main">
           <div className="coach-starter-row" role="list" aria-label="Quick prompts">

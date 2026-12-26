@@ -1,6 +1,14 @@
 import { defineConfig } from "vitest/config";
 import { loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+// @ts-expect-error serverless JS handler shared with Vercel
+import tennisNewsHandler from "./api/tennis-news.js";
+// @ts-expect-error serverless JS handler shared with Vercel
+import courtWeatherHandler from "./api/court-weather.js";
+// @ts-expect-error serverless JS handler shared with Vercel
+import proLiveScoresHandler from "./api/pro-live-scores.js";
+// @ts-expect-error serverless JS handler shared with Vercel
+import rankingsH2hHandler from "./api/rankings-h2h.js";
 
 type RtcEntry = { viewerId: string; sdp: unknown; createdAt: number };
 
@@ -43,6 +51,22 @@ function acetrackDevApiPlugin(): Plugin {
   return {
     name: "acetrack-dev-api",
     configureServer(server) {
+      server.middlewares.use("/api/tennis-news", (req, res) => {
+        void tennisNewsHandler(req, res);
+      });
+
+      server.middlewares.use("/api/court-weather", (req, res) => {
+        void courtWeatherHandler(req, res);
+      });
+
+      server.middlewares.use("/api/pro-live-scores", (req, res) => {
+        void proLiveScoresHandler(req, res);
+      });
+
+      server.middlewares.use("/api/rankings-h2h", (req, res) => {
+        void rankingsH2hHandler(req, res);
+      });
+
       server.middlewares.use("/api/turn-credentials", (req, res) => {
         res.setHeader("Cache-Control", "no-store, max-age=0");
         res.setHeader("Content-Type", "application/json");

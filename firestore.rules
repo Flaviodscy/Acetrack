@@ -115,6 +115,60 @@ rules_version = '2';
 // Subcollection: liveBroadcasts/{broadcastId}/rtcAnswers/{viewerId}
 //   - WebRTC SDP answer / ICE signaling fields (written by broadcast owner)
 //
+// Collection: openMatches/{matchId}
+//   - id: string (required, matches matchId, immutable)
+//   - hostUserId: string (required, matches auth UID on create, immutable)
+//   - hostName: string (required, 1..100 chars)
+//   - hostAvatar, hostPortrait: string (optional, <= 200 chars)
+//   - hostSkillLevel: string (optional, <= 40 chars)
+//   - courtName: string (required, 1..160 chars)
+//   - city: string (required, 1..120 chars)
+//   - environment: "indoor" | "outdoor" | "both" (optional)
+//   - dateTimeLabel: string (required, 1..120 chars)
+//   - format: string (required, 1..60 chars)
+//   - skillRange: string (required, 1..60 chars)
+//   - spotsTotal: int (required, 2..4)
+//   - participants: list<map> (required, size 1..spotsTotal, max 4; each { userId, name, avatar?, portrait?, skillLevel? })
+//   - note: string (optional, <= 500 chars)
+//   - createdAt: string (required, ISO 8601, 1..64 chars, immutable)
+//   - updatedAt: string (optional, 1..64 chars)
+//
+// Collection: courtVotes/{voteId} (doc ID format: ${courtId}__${userId})
+//   - id: string (optional, 1..256 chars)
+//   - courtId: string (required, 1..200 chars, immutable)
+//   - courtName: string (optional, 1..160 chars)
+//   - userId: string (required, matches auth UID and doc ID suffix, immutable)
+//   - vote: "like" | "dislike" (required)
+//   - createdAt: string (optional, 1..64 chars)
+//   - updatedAt: string (required, 1..64 chars)
+//
+// Collection: courtCheckIns/{checkInId} (doc ID format: ${courtId}__${userId})
+//   - id: string (optional, 1..256 chars)
+//   - courtId: string (required, 1..200 chars, immutable)
+//   - courtName: string (required, 1..160 chars)
+//   - userId: string (required, matches auth UID and doc ID suffix, immutable)
+//   - userName: string (required, 1..100 chars)
+//   - status: "dry" | "lights" | "busy" | "wet" (required)
+//   - label: string (required, 1..80 chars)
+//   - createdAt: string (required, 1..64 chars)
+//   - updatedAt: string (optional, 1..64 chars)
+//
+// Collection: flexLadders/{ladderId}
+//   - id: string (optional, matches ladderId if present, immutable)
+//   - name, title: string (optional, 1..140 chars)
+//   - city: string (required, 1..120 chars, immutable)
+//   - skillBand: string (required, 1..60 chars, immutable)
+//   - season, seasonLabel: string (optional, 1..80 chars)
+//   - format: string (optional, 1..60 chars)
+//   - status: "open" | "active" | "completed" (optional)
+//   - maxMembers: int (optional, 2..12)
+//   - members: list<string | map> (required, max 12; UID strings or { userId, name?, avatar?, portrait?, skillLevel?, rating?, joinedAt? })
+//   - standings: map<string, map> | list<map> (optional, max 12 entries)
+//   - createdBy: string (required, matches auth UID on create, immutable)
+//   - createdByName: string (optional, 1..100 chars)
+//   - createdAt: string (optional, 1..64 chars, immutable)
+//   - updatedAt: string (optional, 1..64 chars)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -158,6 +212,375 @@ service cloud.firestore {
     function isSocialParticipant(data) {
       return request.auth != null
         && (data.fromUserId == request.auth.uid || data.toUserId == request.auth.uid);
+    }
+
+    // ---------------------------------------------------------------
+    // Shared Validation Helpers (Public-Social & Flex Ladder Rules)
+    // ---------------------------------------------------------------
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string
+        && val.size() >= minLen
+        && val.size() <= maxLen;
+    }
+
+    function isOptionalNullableString(mapData, field, minLen, maxLen) {
+      return !(field in mapData)
+        || mapData[field] == null
+        || isBoundedString(mapData[field], minLen, maxLen);
+    }
+
+    function isOptionalIntRange(mapData, field, minVal, maxVal) {
+      return !(field in mapData)
+        || (mapData[field] is int && mapData[field] >= minVal && mapData[field] <= maxVal);
+    }
+
+    function isOptionalNumberRange(mapData, field, minVal, maxVal) {
+      return !(field in mapData)
+        || (mapData[field] is number && mapData[field] >= minVal && mapData[field] <= maxVal);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function docIdEndsWithUid(docId, uid) {
+      let suffix = "__" + uid;
+      return docId is string
+        && uid is string
+        && uid.size() >= 1
+        && docId.size() > suffix.size()
+        && docId.size() <= 256
+        && docId[docId.size() - suffix.size() : docId.size()] == suffix;
+    }
+
+    // ---------------------------------------------------------------
+    // Domain Validators: Open Matches
+    // ---------------------------------------------------------------
+
+    function isValidOpenMatchParticipant(p) {
+      return p is map
+        && p.keys().hasAll(["userId", "name"])
+        && p.keys().hasOnly(["userId", "name", "avatar", "portrait", "skillLevel"])
+        && isBoundedString(p.userId, 1, 128)
+        && isBoundedString(p.name, 1, 100)
+        && isOptionalNullableString(p, "avatar", 0, 200)
+        && isOptionalNullableString(p, "portrait", 0, 200)
+        && isOptionalNullableString(p, "skillLevel", 0, 40);
+    }
+
+    function isValidOpenMatchParticipants(list, spotsTotal) {
+      return list is list
+        && list.size() >= 1
+        && list.size() <= spotsTotal
+        && list.size() <= 4
+        && isValidOpenMatchParticipant(list[0])
+        && (list.size() < 2 || isValidOpenMatchParticipant(list[1]))
+        && (list.size() < 3 || isValidOpenMatchParticipant(list[2]))
+        && (list.size() < 4 || isValidOpenMatchParticipant(list[3]));
+    }
+
+    function hasDistinctParticipantUids(list) {
+      return (list.size() < 2 || list[0].userId != list[1].userId)
+        && (list.size() < 3 || (list[0].userId != list[2].userId && list[1].userId != list[2].userId))
+        && (list.size() < 4 || (list[0].userId != list[3].userId && list[1].userId != list[3].userId && list[2].userId != list[3].userId));
+    }
+
+    function listHasParticipantUid(list, uid) {
+      return list is list
+        && ((list.size() >= 1 && list[0] is map && "userId" in list[0] && list[0].userId == uid)
+          || (list.size() >= 2 && list[1] is map && "userId" in list[1] && list[1].userId == uid)
+          || (list.size() >= 3 && list[2] is map && "userId" in list[2] && list[2].userId == uid)
+          || (list.size() >= 4 && list[3] is map && "userId" in list[3] && list[3].userId == uid));
+    }
+
+    function listContainsAllUpTo4(superset, subset) {
+      return (subset.size() < 1 || subset[0] in superset)
+        && (subset.size() < 2 || subset[1] in superset)
+        && (subset.size() < 3 || subset[2] in superset)
+        && (subset.size() < 4 || subset[3] in superset);
+    }
+
+    function isValidOpenMatch(data, matchId) {
+      return data.keys().hasAll([
+          "id", "hostUserId", "hostName", "courtName", "city",
+          "dateTimeLabel", "format", "skillRange", "spotsTotal",
+          "participants", "createdAt"
+        ])
+        && data.keys().hasOnly([
+          "id", "hostUserId", "hostName", "hostAvatar", "hostPortrait",
+          "hostSkillLevel", "courtName", "city", "environment",
+          "dateTimeLabel", "format", "skillRange", "spotsTotal",
+          "participants", "note", "createdAt", "updatedAt"
+        ])
+        && isBoundedString(data.id, 1, 128)
+        && data.id == matchId
+        && isBoundedString(data.hostUserId, 1, 128)
+        && isBoundedString(data.hostName, 1, 100)
+        && isOptionalNullableString(data, "hostAvatar", 0, 200)
+        && isOptionalNullableString(data, "hostPortrait", 0, 200)
+        && isOptionalNullableString(data, "hostSkillLevel", 0, 40)
+        && isBoundedString(data.courtName, 1, 160)
+        && isBoundedString(data.city, 1, 120)
+        && (!("environment" in data) || data.environment in ["indoor", "outdoor", "both"])
+        && isBoundedString(data.dateTimeLabel, 1, 120)
+        && isBoundedString(data.format, 1, 60)
+        && isBoundedString(data.skillRange, 1, 60)
+        && data.spotsTotal is int
+        && data.spotsTotal >= 2
+        && data.spotsTotal <= 4
+        && isValidOpenMatchParticipants(data.participants, data.spotsTotal)
+        && hasDistinctParticipantUids(data.participants)
+        && isOptionalNullableString(data, "note", 0, 500)
+        && isBoundedString(data.createdAt, 1, 64)
+        && isOptionalNullableString(data, "updatedAt", 1, 64);
+    }
+
+    function isValidSelfParticipantToggle(prev, next, hostUserId) {
+      return prev is list
+        && next is list
+        && listHasParticipantUid(next, hostUserId)
+        && (
+          (next.size() == prev.size() + 1
+            && listContainsAllUpTo4(next, prev)
+            && !listHasParticipantUid(prev, request.auth.uid)
+            && listHasParticipantUid(next, request.auth.uid))
+          ||
+          (next.size() == prev.size() - 1
+            && listContainsAllUpTo4(prev, next)
+            && listHasParticipantUid(prev, request.auth.uid)
+            && !listHasParticipantUid(next, request.auth.uid))
+        );
+    }
+
+    // ---------------------------------------------------------------
+    // Domain Validators: Court Votes & Court Check-Ins
+    // ---------------------------------------------------------------
+
+    function isValidCourtVote(data) {
+      return data.keys().hasAll(["userId", "courtId", "vote", "updatedAt"])
+        && data.keys().hasOnly(["id", "userId", "courtId", "courtName", "vote", "createdAt", "updatedAt"])
+        && isOptionalNullableString(data, "id", 1, 256)
+        && isBoundedString(data.userId, 1, 128)
+        && isBoundedString(data.courtId, 1, 200)
+        && isOptionalNullableString(data, "courtName", 1, 160)
+        && data.vote in ["like", "dislike"]
+        && isOptionalNullableString(data, "createdAt", 1, 64)
+        && isBoundedString(data.updatedAt, 1, 64);
+    }
+
+    function isValidCourtCheckIn(data) {
+      return data.keys().hasAll([
+          "courtId", "courtName", "userId", "userName", "status", "label", "createdAt"
+        ])
+        && data.keys().hasOnly([
+          "id", "courtId", "courtName", "userId", "userName", "status", "label", "createdAt", "updatedAt"
+        ])
+        && isOptionalNullableString(data, "id", 1, 256)
+        && isBoundedString(data.courtId, 1, 200)
+        && isBoundedString(data.courtName, 1, 160)
+        && isBoundedString(data.userId, 1, 128)
+        && isBoundedString(data.userName, 1, 100)
+        && data.status in ["dry", "lights", "busy", "wet"]
+        && isBoundedString(data.label, 1, 80)
+        && isBoundedString(data.createdAt, 1, 64)
+        && isOptionalNullableString(data, "updatedAt", 1, 64);
+    }
+
+    // ---------------------------------------------------------------
+    // Domain Validators: Flex Box Ladders
+    // ---------------------------------------------------------------
+
+    function isValidFlexLadderMember(m) {
+      return isBoundedString(m, 1, 128)
+        || (m is map
+          && m.keys().hasAll(["userId"])
+          && m.keys().hasOnly(["userId", "name", "avatar", "portrait", "skillLevel", "rating", "joinedAt"])
+          && isBoundedString(m.userId, 1, 128)
+          && isOptionalNullableString(m, "name", 0, 100)
+          && isOptionalNullableString(m, "avatar", 0, 200)
+          && isOptionalNullableString(m, "portrait", 0, 200)
+          && isOptionalNullableString(m, "skillLevel", 0, 40)
+          && isOptionalNullableString(m, "rating", 0, 40)
+          && isOptionalNullableString(m, "joinedAt", 0, 64));
+    }
+
+    function isValidFlexLadderMembers(list) {
+      return list is list
+        && list.size() <= 12
+        && (list.size() < 1 || isValidFlexLadderMember(list[0]))
+        && (list.size() < 2 || isValidFlexLadderMember(list[1]))
+        && (list.size() < 3 || isValidFlexLadderMember(list[2]))
+        && (list.size() < 4 || isValidFlexLadderMember(list[3]))
+        && (list.size() < 5 || isValidFlexLadderMember(list[4]))
+        && (list.size() < 6 || isValidFlexLadderMember(list[5]))
+        && (list.size() < 7 || isValidFlexLadderMember(list[6]))
+        && (list.size() < 8 || isValidFlexLadderMember(list[7]))
+        && (list.size() < 9 || isValidFlexLadderMember(list[8]))
+        && (list.size() < 10 || isValidFlexLadderMember(list[9]))
+        && (list.size() < 11 || isValidFlexLadderMember(list[10]))
+        && (list.size() < 12 || isValidFlexLadderMember(list[11]));
+    }
+
+    function isFlexMemberWithUid(item, uid) {
+      return (item is string && item == uid)
+        || (item is map && "userId" in item && item.userId == uid);
+    }
+
+    function flexLadderHasMemberUid(list, uid) {
+      return (list.size() >= 1 && isFlexMemberWithUid(list[0], uid))
+        || (list.size() >= 2 && isFlexMemberWithUid(list[1], uid))
+        || (list.size() >= 3 && isFlexMemberWithUid(list[2], uid))
+        || (list.size() >= 4 && isFlexMemberWithUid(list[3], uid))
+        || (list.size() >= 5 && isFlexMemberWithUid(list[4], uid))
+        || (list.size() >= 6 && isFlexMemberWithUid(list[5], uid))
+        || (list.size() >= 7 && isFlexMemberWithUid(list[6], uid))
+        || (list.size() >= 8 && isFlexMemberWithUid(list[7], uid))
+        || (list.size() >= 9 && isFlexMemberWithUid(list[8], uid))
+        || (list.size() >= 10 && isFlexMemberWithUid(list[9], uid))
+        || (list.size() >= 11 && isFlexMemberWithUid(list[10], uid))
+        || (list.size() >= 12 && isFlexMemberWithUid(list[11], uid));
+    }
+
+    function listContainsAllUpTo12(superset, subset) {
+      return (subset.size() < 1 || subset[0] in superset)
+        && (subset.size() < 2 || subset[1] in superset)
+        && (subset.size() < 3 || subset[2] in superset)
+        && (subset.size() < 4 || subset[3] in superset)
+        && (subset.size() < 5 || subset[4] in superset)
+        && (subset.size() < 6 || subset[5] in superset)
+        && (subset.size() < 7 || subset[6] in superset)
+        && (subset.size() < 8 || subset[7] in superset)
+        && (subset.size() < 9 || subset[8] in superset)
+        && (subset.size() < 10 || subset[9] in superset)
+        && (subset.size() < 11 || subset[10] in superset)
+        && (subset.size() < 12 || subset[11] in superset);
+    }
+
+    function listRetainsAllOthersUpTo12(prev, next, removedUid) {
+      return (prev.size() < 1 || isFlexMemberWithUid(prev[0], removedUid) || prev[0] in next)
+        && (prev.size() < 2 || isFlexMemberWithUid(prev[1], removedUid) || prev[1] in next)
+        && (prev.size() < 3 || isFlexMemberWithUid(prev[2], removedUid) || prev[2] in next)
+        && (prev.size() < 4 || isFlexMemberWithUid(prev[3], removedUid) || prev[3] in next)
+        && (prev.size() < 5 || isFlexMemberWithUid(prev[4], removedUid) || prev[4] in next)
+        && (prev.size() < 6 || isFlexMemberWithUid(prev[5], removedUid) || prev[5] in next)
+        && (prev.size() < 7 || isFlexMemberWithUid(prev[6], removedUid) || prev[6] in next)
+        && (prev.size() < 8 || isFlexMemberWithUid(prev[7], removedUid) || prev[7] in next)
+        && (prev.size() < 9 || isFlexMemberWithUid(prev[8], removedUid) || prev[8] in next)
+        && (prev.size() < 10 || isFlexMemberWithUid(prev[9], removedUid) || prev[9] in next)
+        && (prev.size() < 11 || isFlexMemberWithUid(prev[10], removedUid) || prev[10] in next)
+        && (prev.size() < 12 || isFlexMemberWithUid(prev[11], removedUid) || prev[11] in next);
+    }
+
+    function isValidFlexStandingItem(item) {
+      return item is map
+        && item.keys().hasOnly([
+          "userId", "name", "avatar", "skillLevel",
+          "wins", "losses", "played", "matchesPlayed",
+          "setsWon", "setsLost", "gamesWon", "gamesLost",
+          "points", "rank", "position", "streak", "updatedAt"
+        ])
+        && isOptionalNullableString(item, "userId", 1, 128)
+        && isOptionalNullableString(item, "name", 0, 100)
+        && isOptionalNullableString(item, "avatar", 0, 200)
+        && isOptionalNullableString(item, "skillLevel", 0, 40)
+        && isOptionalIntRange(item, "wins", 0, 500)
+        && isOptionalIntRange(item, "losses", 0, 500)
+        && isOptionalIntRange(item, "played", 0, 1000)
+        && isOptionalIntRange(item, "matchesPlayed", 0, 1000)
+        && isOptionalIntRange(item, "setsWon", 0, 2000)
+        && isOptionalIntRange(item, "setsLost", 0, 2000)
+        && isOptionalIntRange(item, "gamesWon", 0, 20000)
+        && isOptionalIntRange(item, "gamesLost", 0, 20000)
+        && isOptionalNumberRange(item, "points", 0, 100000)
+        && isOptionalIntRange(item, "rank", 1, 12)
+        && isOptionalIntRange(item, "position", 1, 12)
+        && isOptionalIntRange(item, "streak", -50, 50)
+        && isOptionalNullableString(item, "updatedAt", 0, 64);
+    }
+
+    function isValidFlexStandingsMap(standings) {
+      let keys = standings.keys();
+      return standings is map
+        && keys.size() <= 12
+        && (keys.size() < 1 || (isBoundedString(keys[0], 1, 128) && isValidFlexStandingItem(standings[keys[0]])))
+        && (keys.size() < 2 || (isBoundedString(keys[1], 1, 128) && isValidFlexStandingItem(standings[keys[1]])))
+        && (keys.size() < 3 || (isBoundedString(keys[2], 1, 128) && isValidFlexStandingItem(standings[keys[2]])))
+        && (keys.size() < 4 || (isBoundedString(keys[3], 1, 128) && isValidFlexStandingItem(standings[keys[3]])))
+        && (keys.size() < 5 || (isBoundedString(keys[4], 1, 128) && isValidFlexStandingItem(standings[keys[4]])))
+        && (keys.size() < 6 || (isBoundedString(keys[5], 1, 128) && isValidFlexStandingItem(standings[keys[5]])))
+        && (keys.size() < 7 || (isBoundedString(keys[6], 1, 128) && isValidFlexStandingItem(standings[keys[6]])))
+        && (keys.size() < 8 || (isBoundedString(keys[7], 1, 128) && isValidFlexStandingItem(standings[keys[7]])))
+        && (keys.size() < 9 || (isBoundedString(keys[8], 1, 128) && isValidFlexStandingItem(standings[keys[8]])))
+        && (keys.size() < 10 || (isBoundedString(keys[9], 1, 128) && isValidFlexStandingItem(standings[keys[9]])))
+        && (keys.size() < 11 || (isBoundedString(keys[10], 1, 128) && isValidFlexStandingItem(standings[keys[10]])))
+        && (keys.size() < 12 || (isBoundedString(keys[11], 1, 128) && isValidFlexStandingItem(standings[keys[11]])));
+    }
+
+    function isValidFlexStandingsList(standings) {
+      return standings is list
+        && standings.size() <= 12
+        && (standings.size() < 1 || isValidFlexStandingItem(standings[0]))
+        && (standings.size() < 2 || isValidFlexStandingItem(standings[1]))
+        && (standings.size() < 3 || isValidFlexStandingItem(standings[2]))
+        && (standings.size() < 4 || isValidFlexStandingItem(standings[3]))
+        && (standings.size() < 5 || isValidFlexStandingItem(standings[4]))
+        && (standings.size() < 6 || isValidFlexStandingItem(standings[5]))
+        && (standings.size() < 7 || isValidFlexStandingItem(standings[6]))
+        && (standings.size() < 8 || isValidFlexStandingItem(standings[7]))
+        && (standings.size() < 9 || isValidFlexStandingItem(standings[8]))
+        && (standings.size() < 10 || isValidFlexStandingItem(standings[9]))
+        && (standings.size() < 11 || isValidFlexStandingItem(standings[10]))
+        && (standings.size() < 12 || isValidFlexStandingItem(standings[11]));
+    }
+
+    function isValidFlexLadder(data, ladderId) {
+      return data.keys().hasAll(["createdBy", "city", "skillBand", "members"])
+        && data.keys().hasOnly([
+          "id", "name", "title", "city", "skillBand", "season", "seasonLabel",
+          "format", "status", "maxMembers", "members", "standings",
+          "createdBy", "createdByName", "createdAt", "updatedAt"
+        ])
+        && (!("id" in data) || (isBoundedString(data.id, 1, 128) && data.id == ladderId))
+        && isOptionalNullableString(data, "name", 1, 140)
+        && isOptionalNullableString(data, "title", 1, 140)
+        && isBoundedString(data.city, 1, 120)
+        && isBoundedString(data.skillBand, 1, 60)
+        && isOptionalNullableString(data, "season", 1, 80)
+        && isOptionalNullableString(data, "seasonLabel", 1, 80)
+        && isOptionalNullableString(data, "format", 1, 60)
+        && (!("status" in data) || data.status in ["open", "active", "completed"])
+        && isValidFlexLadderMembers(data.members)
+        && (!("maxMembers" in data)
+          || (data.maxMembers is int
+            && data.maxMembers >= 2
+            && data.maxMembers <= 12
+            && data.members.size() <= data.maxMembers))
+        && (!("standings" in data)
+          || data.standings == null
+          || (data.standings is map && isValidFlexStandingsMap(data.standings))
+          || (data.standings is list && isValidFlexStandingsList(data.standings)))
+        && isBoundedString(data.createdBy, 1, 128)
+        && isOptionalNullableString(data, "createdByName", 1, 100)
+        && isOptionalNullableString(data, "createdAt", 1, 64)
+        && isOptionalNullableString(data, "updatedAt", 1, 64);
+    }
+
+    function isValidFlexLadderMemberUpdate(prev, next) {
+      return prev is list
+        && next is list
+        && (
+          (next == prev && flexLadderHasMemberUid(prev, request.auth.uid))
+          || (next.size() == prev.size() + 1
+            && listContainsAllUpTo12(next, prev)
+            && !flexLadderHasMemberUid(prev, request.auth.uid)
+            && flexLadderHasMemberUid(next, request.auth.uid))
+          || (next.size() == prev.size() - 1
+            && listContainsAllUpTo12(prev, next)
+            && listRetainsAllOthersUpTo12(prev, next, request.auth.uid)
+            && flexLadderHasMemberUid(prev, request.auth.uid)
+            && !flexLadderHasMemberUid(next, request.auth.uid))
+        );
     }
 
     // ===============================================================
@@ -342,6 +765,100 @@ service cloud.firestore {
     match /appConfig/{configId} {
       allow read: if true;
       allow write: if isAdmin();
+    }
+
+    // ===============================================================
+    // Open Matches (Public-Social Hit Finder)
+    // ===============================================================
+
+    match /openMatches/{matchId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated()
+        && request.resource.data.hostUserId == request.auth.uid
+        && isValidOpenMatch(request.resource.data, matchId)
+        && listHasParticipantUid(request.resource.data.participants, request.auth.uid);
+      allow update: if isAuthenticated()
+        && isValidOpenMatch(request.resource.data, matchId)
+        && (
+          // Host (or admin) editing match details / roster while keeping identity & createdAt immutable
+          ((isOwner(resource.data.hostUserId) || isAdmin())
+            && areImmutableFieldsUnchanged(["id", "hostUserId", "createdAt"])
+            && listHasParticipantUid(request.resource.data.participants, resource.data.hostUserId))
+          ||
+          // Non-host joining or leaving by ONLY modifying participants for their own UID
+          (resource.data.hostUserId != request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["participants"])
+            && areImmutableFieldsUnchanged([
+              "id", "hostUserId", "hostName", "courtName", "city",
+              "environment", "dateTimeLabel", "format", "skillRange",
+              "spotsTotal", "createdAt"
+            ])
+            && request.resource.data.participants.size() >= 1
+            && request.resource.data.participants.size() <= resource.data.spotsTotal
+            && isValidSelfParticipantToggle(
+              resource.data.participants,
+              request.resource.data.participants,
+              resource.data.hostUserId
+            ))
+        );
+      allow delete: if isOwner(resource.data.hostUserId) || isAdmin();
+    }
+
+    // ===============================================================
+    // Court Votes & Court Condition Check-Ins
+    // ===============================================================
+
+    match /courtVotes/{voteId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated()
+        && request.resource.data.userId == request.auth.uid
+        && docIdEndsWithUid(voteId, request.auth.uid)
+        && isValidCourtVote(request.resource.data);
+      allow update: if isAuthenticated()
+        && (isAdmin()
+          || (isOwner(resource.data.userId)
+            && request.resource.data.userId == request.auth.uid
+            && docIdEndsWithUid(voteId, request.auth.uid)))
+        && areImmutableFieldsUnchanged(["userId", "courtId"])
+        && isValidCourtVote(request.resource.data);
+      allow delete: if isOwner(resource.data.userId) || isAdmin();
+    }
+
+    match /courtCheckIns/{checkInId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated()
+        && request.resource.data.userId == request.auth.uid
+        && docIdEndsWithUid(checkInId, request.auth.uid)
+        && isValidCourtCheckIn(request.resource.data);
+      allow update: if isAuthenticated()
+        && (isAdmin()
+          || (isOwner(resource.data.userId)
+            && request.resource.data.userId == request.auth.uid
+            && docIdEndsWithUid(checkInId, request.auth.uid)))
+        && areImmutableFieldsUnchanged(["userId", "courtId"])
+        && isValidCourtCheckIn(request.resource.data);
+      allow delete: if isOwner(resource.data.userId) || isAdmin();
+    }
+
+    // ===============================================================
+    // City / NTRP Flex Box Ladders (Track 3)
+    // ===============================================================
+
+    match /flexLadders/{ladderId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated()
+        && request.resource.data.createdBy == request.auth.uid
+        && isValidFlexLadder(request.resource.data, ladderId);
+      allow update: if isAuthenticated()
+        && isValidFlexLadder(request.resource.data, ladderId)
+        && areImmutableFieldsUnchanged(["id", "city", "skillBand", "createdBy", "createdAt"])
+        && (
+          isOwner(resource.data.createdBy)
+          || isAdmin()
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(["members", "standings", "updatedAt"])
+            && isValidFlexLadderMemberUpdate(resource.data.members, request.resource.data.members))
+        );
+      allow delete: if isOwner(resource.data.createdBy) || isAdmin();
     }
 
     // ===============================================================

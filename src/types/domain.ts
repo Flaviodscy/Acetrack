@@ -24,6 +24,8 @@ export type PlayerProfile = {
   portrait: string;
   location?: string;
   rating: string;
+  skillLevel?: string;
+  playStyle?: string;
   level: number;
   xp?: number;
   xpText?: string;
@@ -45,6 +47,8 @@ export type UserProfile = {
     savedAt: string;
   };
   rating: string;
+  skillLevel?: string;
+  playStyle?: string;
   level: number;
   xp: number;
   xpText: string;
@@ -72,6 +76,8 @@ export type UserProfile = {
     strings: string;
     tension: string;
     grip: string;
+    stringInstalledAt?: string;
+    stringTargetHours?: number;
   };
   plan?: PlanTier;
   subscriptionStatus?: SubscriptionStatus;
@@ -124,6 +130,16 @@ export type HighlightClip = {
   };
 };
 
+export type ServeStats = {
+  firstServesIn: [number, number];
+  firstServesTotal: [number, number];
+  firstServePointsWon: [number, number];
+  secondServesIn: [number, number];
+  secondServesTotal: [number, number];
+  secondServePointsWon: [number, number];
+  doubleFaults: [number, number];
+};
+
 export type MatchRecord = {
   id: string;
   userId: string;
@@ -132,6 +148,7 @@ export type MatchRecord = {
   createdAt: string;
   players: [string, string];
   winner?: string;
+  status?: "completed" | "in_progress";
   finalScore: string;
   durationLabel: string;
   sets: SetScore[];
@@ -140,7 +157,9 @@ export type MatchRecord = {
     aces: [number, number];
     winners: [number, number];
     unforcedErrors: [number, number];
+    doubleFaults?: [number, number];
   };
+  serveStats?: ServeStats;
   feedback?: {
     adjustments: Record<string, -1 | 0 | 1>;
     bonusPercent: number;
@@ -155,6 +174,45 @@ export type MatchRecord = {
 };
 
 export type BackendMode = "local" | "firebase";
+
+export type OpenMatchFormat = "Singles" | "Doubles" | "Casual Rally";
+
+export type OpenMatch = {
+  id: string;
+  hostUserId: string;
+  hostName: string;
+  hostAvatar: string;
+  hostPortrait: string;
+  hostSkillLevel?: string;
+  courtName: string;
+  city: string;
+  environment: "indoor" | "outdoor" | "both";
+  dateTimeLabel: string;
+  format: OpenMatchFormat;
+  skillRange: string;
+  spotsTotal: number;
+  participants: Array<{
+    userId: string;
+    name: string;
+    avatar: string;
+    skillLevel?: string;
+  }>;
+  note?: string;
+  createdAt: string;
+};
+
+export type CourtConditionStatus = "dry" | "lights" | "busy" | "wet";
+
+export type CourtCheckIn = {
+  id: string;
+  courtId: string;
+  courtName: string;
+  userId: string;
+  userName: string;
+  status: CourtConditionStatus;
+  label: string;
+  createdAt: string;
+};
 
 export type Tournament = {
   id: string;

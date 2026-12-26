@@ -90,6 +90,8 @@ export function CameraClipsSection({
   const [loading, setLoading] = useState(true);
   const [reelIndex, setReelIndex] = useState<number | null>(null);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
+  const [clipFilter, setClipFilter] = useState<"all" | "rallies" | "calls">("all");
+  const [showScoreBug, setShowScoreBug] = useState(true);
   const reelVideoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
@@ -193,7 +195,12 @@ export function CameraClipsSection({
     }
   }
 
-  const activeReelEntry = reelIndex !== null ? entries[reelIndex] : undefined;
+  const filteredEntries = entries.filter((entry) => {
+    if (clipFilter === "rallies") return (entry.meta.shotCount ?? 0) >= 4;
+    if (clipFilter === "calls") return Boolean(entry.meta.bounces && entry.meta.bounces.length > 0);
+    return true;
+  });
+  const activeReelEntry = reelIndex !== null ? filteredEntries[reelIndex] : undefined;
   const activeBounceBadge = activeReelEntry ? getLatestBounceBadge(activeReelEntry.meta.bounces) : undefined;
 
   return (
@@ -201,18 +208,52 @@ export function CameraClipsSection({
       <div className="section-row">
         <div className="camera-clips-title-group">
           <h2>Camera clips</h2>
-          {entries.length > 0 && <span className="badge">{entries.length}</span>}
+          {entries.length > 0 && <span className="badge">{filteredEntries.length}</span>}
         </div>
         {entries.length > 0 && (
-          <button
-            type="button"
-            className="hero-action compact reel-launch-btn"
-            onClick={() => setReelIndex(0)}
-          >
-            <Play size={15} /> Play Highlight Reel
-          </button>
+          <div className="camera-clips-header-actions">
+            <button
+              type="button"
+              className={showScoreBug ? "court-mini-btn primary" : "court-mini-btn"}
+              onClick={() => setShowScoreBug((v) => !v)}
+            >
+              TV Bug {showScoreBug ? "On" : "Off"}
+            </button>
+            <button
+              type="button"
+              className="hero-action compact reel-launch-btn"
+              disabled={filteredEntries.length === 0}
+              onClick={() => setReelIndex(0)}
+            >
+              <Play size={15} /> Play Reel
+            </button>
+          </div>
         )}
       </div>
+
+      {entries.length > 0 && (
+        <div className="court-kind-pills">
+          {(
+            [
+              ["all", "All Clips"],
+              ["rallies", "Long Rallies (4+)"],
+              ["calls", "AI Line Calls"]
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className={clipFilter === key ? "active" : ""}
+              onClick={() => {
+                setClipFilter(key);
+                setReelIndex(null);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {loading ? (
         <p className="camera-clips-loading">Loading saved camera clips…</p>
@@ -224,7 +265,7 @@ export function CameraClipsSection({
         </div>
       ) : (
         <div className="camera-clips-grid">
-          {entries.map((entry, idx) => {
+          {filteredEntries.map((entry, idx) => {
             const winner = entry.meta.players[entry.meta.winnerIndex];
             const dateLabel = new Date(entry.meta.createdAt).toLocaleDateString(undefined, {
               month: "short",
@@ -243,16 +284,18 @@ export function CameraClipsSection({
                     className="camera-clip-video"
                   />
                   {/* TV-style broadcast scorebug overlay */}
-                  <div className="tv-scorebug" aria-hidden="true">
-                    <span className="tv-scorebug-main">
-                      {entry.meta.players[0]} vs {entry.meta.players[1]} · {entry.meta.scoreLabel}
-                    </span>
-                    <span className="tv-scorebug-sub">
-                      {winner}
-                      {entry.meta.shotCount ? ` · ${entry.meta.shotCount} shots` : ""}
-                      {reasonBadge ? ` · ${reasonBadge}` : ""}
-                    </span>
-                  </div>
+                  {showScoreBug && (
+                    <div className="tv-scorebug" aria-hidden="true">
+                      <span className="tv-scorebug-main">
+                        {entry.meta.players[0]} vs {entry.meta.players[1]} · {entry.meta.scoreLabel}
+                      </span>
+                      <span className="tv-scorebug-sub">
+                        {winner}
+                        {entry.meta.shotCount ? ` · ${entry.meta.shotCount} shots` : ""}
+                        {reasonBadge ? ` · ${reasonBadge}` : ""}
+                      </span>
+                    </div>
+                  )}
                   {bounceBadge && (
                     <span className={bounceBadge.isOut ? "clip-call-chip is-out" : "clip-call-chip is-in"}>
                       {bounceBadge.label}

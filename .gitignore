@@ -9,3 +9,5 @@ coverage
 
 .env
 .build/
+.vercel
+.env*

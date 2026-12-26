@@ -40,8 +40,14 @@ import {
   Sparkles,
   Star,
   Target,
+  ThumbsDown,
+  ThumbsUp,
   Trophy,
   Trash2,
+  Edit3,
+  AlertTriangle,
+  Award,
+  RefreshCw,
   UserPlus,
   Users,
   Video,
@@ -51,22 +57,74 @@ import {
   X,
   Zap
 } from "lucide-react";
+import {
+  applyCourtVote,
+  discoverCourtDirections,
+  discoverLocationContext,
+  discoverTennisCourts,
+  loadCourtVotes,
+  type CourtDirections,
+  type CourtKind,
+  type CourtVoteRecord,
+  type DiscoveredCourt,
+  type LocationContext
+} from "./lib/discoverApi";
+import { computeStringHealth, NTRP_LEVELS, PLAY_STYLES } from "./lib/careerAnalytics";
+import {
+  COURT_CONDITION_OPTIONS,
+  createOpenMatch,
+  deleteOpenMatch,
+  listOpenMatches,
+  loadCourtCheckIns,
+  postCourtCheckIn,
+  subscribeToCourtCheckIns,
+  subscribeToCourtVotes,
+  subscribeToOpenMatches,
+  syncCourtVoteToCloud,
+  toggleJoinOpenMatch
+} from "./backend/openMatchRepository";
+import { CareerAnalyticsPanel } from "./components/CareerAnalyticsPanel";
+import { OpenMatchesBoard, type OpenMatchPrefill } from "./components/OpenMatchesBoard";
+import { FlexLadderSection } from "./components/FlexLadderSection";
+import { ProUpgradeCard } from "./components/ProUpgradeCard";
+import {
+  createFlexLadder,
+  subscribeToFlexLadders,
+  toggleJoinFlexLadder,
+  type FlexLadder
+} from "./backend/flexLadderRepository";
+import { usePwaStatus } from "./hooks/usePwaStatus";
 import { opponent, user } from "./data/starterData";
 import { createMatchRecord, type MatchFeedbackInput, type MatchStatsInput } from "./backend/createMatchRecord";
 import {
+  applyEmailVerificationCode,
+  completePasswordReset,
   createEmailAccount,
+  deleteCurrentAccount,
   getCurrentAppUser,
+  reloadCurrentAppUser,
+  resendVerificationEmail,
   sendPasswordReset,
   signInWithEmail,
   signOutAppUser,
   subscribeToAppAuthState,
+  verifyResetCode,
   type AppUser
 } from "./backend/authRepository";
-import { getBackendMode, listUserMatchRecords, saveMatchRecords } from "./backend/matchRepository";
+import {
+  deleteMatchRecord,
+  getBackendMode,
+  listUserMatchRecords,
+  migrateGuestMatchesToUser,
+  saveMatchRecords,
+  updateMatchRecord
+} from "./backend/matchRepository";
 import {
   createMatchRemoteSession,
   formatPairCode,
   markMatchRemoteCommandHandled,
+  normalizePairCode,
+  redeemRemotePairCode,
   subscribeToMatchRemoteCommands,
   updateMatchRemoteBroadcast,
   type MatchRemoteCommand,
@@ -101,6 +159,10 @@ import {
   type SocialProfileSnapshot
 } from "./backend/socialRepository";
 import { usePersistentState } from "./hooks/usePersistentState";
+import { TennisNewsHomeCard } from "./components/TennisNewsCard";
+import { CourtWeatherCard } from "./components/CourtWeatherCard";
+import { ProLiveScoresCard } from "./components/ProLiveScoresCard";
+import { RankingsH2hCard } from "./components/RankingsH2hCard";
 import { getCoachInsights, type CoachInsightKind } from "./lib/coachInsights";
 import { getLiveStats } from "./lib/liveStats";
 import {
@@ -138,35 +200,32 @@ import { startLiveVideoBroadcaster } from "./lib/liveVideoStream";
 import { listClips } from "./lib/clipStore";
 import type { CompanionActionType } from "./lib/aiCompanion";
 import { createMatch, getCompletedSets, getFinalScore, getPointDisplay, scorePoint, undoPoint, type MatchState, type MatchSnapshot } from "./lib/tennisScoring";
-import type { AdminUserProfile, FeatureKey, HighlightClip, HighlightTag, MatchRecord, NearbyPlayer, PlanTier, SubscriptionStatus, UserProfile } from "./types/domain";
+import type { AdminUserProfile, CourtCheckIn, CourtConditionStatus, FeatureKey, HighlightClip, HighlightTag, MatchRecord, NearbyPlayer, OpenMatch, OpenMatchFormat, PlanTier, ServeStats, SubscriptionStatus, UserProfile } from "./types/domain";
 import { playRacketHit, playCrowdCheer, playAceChime, playBallBounce } from "./lib/audioSynth";
 import "./styles.css";
 
 type Screen = "home" | "live" | "complete" | "highlights" | "coach" | "social" | "profile" | "account" | "admin";
 type AuthPhase = "loading" | "signed-out" | "signed-in";
-type MatchMode = "setup" | "playing";
+type MatchMode = "setup" | "playing" | "ended";
 type GpsPoint = {
   accuracy?: number;
   latitude: number;
   longitude: number;
 };
-type TennisCourt = {
-  details?: string;
-  distance: string;
-  distanceKm: number;
-  id: string;
-  lat: number;
-  lng: number;
-  name: string;
-};
+type TennisCourt = DiscoveredCourt;
 type PointTag = {
   acePlayer?: 0 | 1;
   winnerPlayer?: 0 | 1;
   errorPlayer?: 0 | 1;
+  forcedErrorPlayer?: 0 | 1;
+  doubleFaultPlayer?: 0 | 1;
+  serverSide?: 0 | 1;
+  serveUsed?: 1 | 2;
   scorer?: 0 | 1;
   shot?: string;
   source?: "remote" | "tap" | "voice" | "ai";
 };
+export type RetroTagKind = "ace" | "winner" | "forced" | "unforced" | "clear";
 type VoicePrompt = {
   action: "point" | "ace" | "winner" | "error";
   title: string;
@@ -226,8 +285,55 @@ const defaultMatchOptions: MatchOptions = {
 const emptyMatchStats: MatchStatsInput = {
   aces: [0, 0],
   winners: [0, 0],
-  unforcedErrors: [0, 0]
+  unforcedErrors: [0, 0],
+  doubleFaults: [0, 0]
 };
+
+const emptyServeStats: ServeStats = {
+  firstServesIn: [0, 0],
+  firstServesTotal: [0, 0],
+  firstServePointsWon: [0, 0],
+  secondServesIn: [0, 0],
+  secondServesTotal: [0, 0],
+  secondServePointsWon: [0, 0],
+  doubleFaults: [0, 0]
+};
+
+const SCREEN_TO_PATH: Record<Screen, string> = {
+  home: "/play",
+  live: "/live",
+  complete: "/complete",
+  highlights: "/matches",
+  coach: "/coach",
+  social: "/social",
+  profile: "/profile",
+  account: "/account",
+  admin: "/admin"
+};
+
+function getScreenFromPathname(pathname: string): Screen | undefined {
+  const clean = pathname.replace(/\/+$/, "").toLowerCase();
+  if (!clean || clean === "") return undefined;
+  if (clean === "/play" || clean === "/home") return "home";
+  if (clean === "/live" || clean === "/match") return "live";
+  if (clean === "/complete" || clean === "/summary") return "complete";
+  if (clean === "/matches" || clean === "/highlights" || clean === "/cards") return "highlights";
+  if (clean === "/coach" || clean === "/ai") return "coach";
+  if (clean === "/social" || clean === "/community") return "social";
+  if (clean === "/profile" || clean === "/me") return "profile";
+  if (clean === "/account" || clean === "/login") return "account";
+  if (clean === "/admin") return "admin";
+  return undefined;
+}
+
+function getEmailActionParams(): { mode: "resetPassword" | "verifyEmail"; oobCode: string } | undefined {
+  if (typeof window === "undefined") return undefined;
+  const params = new URLSearchParams(window.location.search);
+  const mode = params.get("mode");
+  const oobCode = params.get("oobCode")?.trim();
+  if (!oobCode || (mode !== "resetPassword" && mode !== "verifyEmail")) return undefined;
+  return { mode, oobCode };
+}
 
 const famousTennisPlayerProfiles = [
   { name: "Roger Federer", style: "all-court elegance", skills: [94, 91, 89, 88, 92, 90] },
@@ -261,12 +367,16 @@ const navItems: Array<{ screen: Screen; label: string; icon: typeof Home }> = [
 
 export default function App() {
   const [screen, setScreen] = usePersistentState<Screen>("acetrack:screen", "home");
+  const [emailAction, setEmailAction] = useState(() => getEmailActionParams());
   const [profile, setProfile] = usePersistentState<UserProfile>("acetrack:profile", user);
   const [match, setMatch] = usePersistentState("acetrack:live-match", createMatch([user.name, opponent.name]));
   const [matchMode, setMatchMode] = usePersistentState<MatchMode>("acetrack:match-mode", "setup");
   const [matchOptions, setMatchOptions] = usePersistentState<MatchOptions>("acetrack:match-options", defaultMatchOptions);
   const [matchStartedAt, setMatchStartedAt] = usePersistentState<number | undefined>("acetrack:match-started-at", undefined);
   const [matchStats, setMatchStats] = usePersistentState<MatchStatsInput>("acetrack:match-stats", emptyMatchStats);
+  const [serveStats, setServeStats] = usePersistentState<ServeStats>("acetrack:serve-stats", emptyServeStats);
+  const [serveAttempt, setServeAttempt] = usePersistentState<1 | 2>("acetrack:serve-attempt", 1);
+  const [savedMatchId, setSavedMatchId] = usePersistentState<string>("acetrack:saved-match-id", "");
   const [pointTags, setPointTags] = usePersistentState<PointTag[]>("acetrack:point-tags", []);
   const [pendingAce, setPendingAce] = usePersistentState<0 | 1 | undefined>("acetrack:pending-ace", undefined);
   const [pendingShotTag, setPendingShotTag] = usePersistentState<string | undefined>("acetrack:pending-shot-tag", undefined);
@@ -291,6 +401,7 @@ export default function App() {
   const [remoteStatus, setRemoteStatus] = useState("Pair a 2nd phone or Apple Watch to align lines & score remotely.");
   const [tripodModalMode, setTripodModalMode] = useState<"host" | "join" | undefined>();
   const [activeRemoteParams, setActiveRemoteParams] = useState<RemoteRouteParams | undefined>(() => getRemoteRouteParams());
+  const [autoPairingCode, setAutoPairingCode] = useState<string | undefined>(() => getPairParam());
   const [remoteAiCommandEvent, setRemoteAiCommandEvent] = useState<{ seq: number; command: MatchRemoteCommand } | undefined>();
   const [showWatchSimulator, setShowWatchSimulator] = useState(false);
   const [activePokeAnimation, setActivePokeAnimation] = useState<string | null>(null);
@@ -310,6 +421,32 @@ export default function App() {
   const [highlightsInitialTab, setHighlightsInitialTab] = useState<"cards" | "clips">("cards");
   const [broadcastBusy, setBroadcastBusy] = useState(false);
   const [featureFlags, setFeatureFlags] = useState<AppFeatureFlags>(() => readLocalFeatureFlags());
+
+  useEffect(() => {
+    if (!autoPairingCode || activeRemoteParams) return;
+    let cancelled = false;
+    void redeemRemotePairCode(autoPairingCode)
+      .then((session) => {
+        if (cancelled) return;
+        setActiveRemoteParams({
+          sessionId: session.sessionId,
+          token: session.token,
+          players: session.players,
+          broadcastId: session.broadcastId,
+          pairCode: session.pairCode
+        });
+        setAutoPairingCode(undefined);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setAutoPairingCode(undefined);
+        setTripodModalMode("join");
+        showMessage(error instanceof Error ? error.message : "Tripod code expired — enter a fresh 6-digit code");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [autoPairingCode, activeRemoteParams]);
 
   useEffect(() => {
     let unsub: (() => void) | undefined;
@@ -333,9 +470,56 @@ export default function App() {
   const pendingAceRef = useRef(pendingAce);
   const pendingShotTagRef = useRef(pendingShotTag);
   const pointTagsRef = useRef(pointTags);
+  const serveAttemptRef = useRef<1 | 2>(serveAttempt);
+  serveAttemptRef.current = serveAttempt;
   const voicePromptRef = useRef(voicePrompt);
   const voiceShouldListenRef = useRef(false);
   const screenRef = useRef(screen);
+  screenRef.current = screen;
+
+  const [highlightedOpenMatchId, setHighlightedOpenMatchId] = useState<string | undefined>(() => {
+    if (typeof window === "undefined") return undefined;
+    return new URLSearchParams(window.location.search).get("join")?.trim() || undefined;
+  });
+  const pwa = usePwaStatus();
+
+  // Initialize screen from deep-link pathname & sync browser history (Back/Forward/Refresh)
+  useEffect(() => {
+    const joinId = new URLSearchParams(window.location.search).get("join")?.trim();
+    if (joinId) {
+      setHighlightedOpenMatchId(joinId);
+      setScreen("social");
+      setSocialTab("Hits");
+    } else {
+      const initialRoute = getScreenFromPathname(window.location.pathname);
+      if (initialRoute) {
+        setScreen(initialRoute);
+      }
+    }
+    const handlePopState = () => {
+      const nextRoute = getScreenFromPathname(window.location.pathname) ?? "home";
+      setScreen(nextRoute);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [setScreen]);
+
+  useEffect(() => {
+    if (authPhase !== "signed-in" || activeRemoteParams || autoPairingCode || watchId || emailAction) return;
+    const targetPath = SCREEN_TO_PATH[screen] || "/play";
+    if (window.location.pathname !== targetPath) {
+      const nextUrl = `${targetPath}${window.location.search}${window.location.hash}`;
+      try {
+        if (window.location.pathname === "/") {
+          window.history.replaceState({ screen }, "", nextUrl);
+        } else {
+          window.history.pushState({ screen }, "", nextUrl);
+        }
+      } catch {
+        // Ignore history state errors
+      }
+    }
+  }, [screen, authPhase, activeRemoteParams, autoPairingCode, watchId, emailAction]);
   const voiceRecognitionRef = useRef<{ start: () => void; stop: () => void; abort?: () => void; onend: (() => void) | null; onerror: ((event: unknown) => void) | null; onresult: ((event: unknown) => void) | null; continuous?: boolean; interimResults?: boolean; lang?: string } | undefined>(undefined);
 
   const progression = useMemo(() => getPlayerProgression(matchRecords, profile.engagement), [matchRecords, profile.engagement]);
@@ -660,7 +844,7 @@ export default function App() {
     setAccountStatus(formatAccountStatus(appUser));
     setAuthPhase("signed-in");
 
-    if (options.navigateHome || screenRef.current === "account") {
+    if (options.navigateHome) {
       setScreen("home");
     }
 
@@ -670,6 +854,130 @@ export default function App() {
     }
 
     if (options.message) showMessage(options.message);
+  }
+
+  function finalizeEndMatch(reasonMessage?: string) {
+    voiceShouldListenRef.current = false;
+    voiceRecognitionRef.current?.stop?.();
+    setIsVoiceListening(false);
+    clearPendingScoringTags();
+    setServeAttempt(1);
+    serveAttemptRef.current = 1;
+    setMatchMode("ended");
+    playUiSound("end", matchOptionsRef.current.soundEnabled);
+    setScreen("complete");
+    if (reasonMessage) showMessage(reasonMessage);
+  }
+
+  function recordServeFault() {
+    const activeMatch = matchRef.current;
+    if (activeMatch.winner !== undefined) return;
+    const server = activeMatch.server;
+    const serverName = activeMatch.players[server];
+    if (serveAttemptRef.current === 1) {
+      serveAttemptRef.current = 2;
+      setServeAttempt(2);
+      setVoiceStatus(`2nd serve · ${serverName}`);
+      showMessage(`1st serve fault · 2nd serve ${serverName}`);
+      playUiSound("tap", matchOptionsRef.current.soundEnabled);
+      return;
+    }
+    const receiver: 0 | 1 = server === 0 ? 1 : 0;
+    addPoint(receiver, {
+      doubleFaultPlayer: server,
+      errorPlayer: server,
+      serveUsed: 2,
+      shot: "Double fault",
+      source: "tap"
+    });
+  }
+
+  function retroTagLastPoint(kind: RetroTagKind) {
+    const tags = pointTagsRef.current;
+    if (!tags.length) {
+      showMessage("Score a point first, then tap a tag.");
+      return;
+    }
+    const lastIdx = tags.length - 1;
+    const prevTag = tags[lastIdx];
+    const scorer = prevTag.scorer;
+    if (scorer === undefined) return;
+    const otherSide: 0 | 1 = scorer === 0 ? 1 : 0;
+
+    if (prevTag.doubleFaultPlayer !== undefined) {
+      showMessage("Last point was a Double Fault · tap Undo to change it.");
+      return;
+    }
+
+    const isSameToggle =
+      kind === "clear" ||
+      (kind === "ace" && prevTag.acePlayer !== undefined) ||
+      (kind === "winner" && prevTag.winnerPlayer !== undefined) ||
+      (kind === "forced" && prevTag.forcedErrorPlayer !== undefined) ||
+      (kind === "unforced" && prevTag.errorPlayer !== undefined && prevTag.doubleFaultPlayer === undefined);
+
+    const nextTag: PointTag = {
+      scorer,
+      serverSide: prevTag.serverSide,
+      serveUsed: prevTag.serveUsed,
+      source: prevTag.source ?? "tap"
+    };
+
+    if (!isSameToggle) {
+      if (kind === "ace") {
+        nextTag.acePlayer = scorer;
+        nextTag.shot = "Ace";
+      } else if (kind === "winner") {
+        nextTag.winnerPlayer = scorer;
+        nextTag.shot = "Winner";
+      } else if (kind === "forced") {
+        nextTag.forcedErrorPlayer = otherSide;
+        nextTag.shot = "Forced error";
+      } else if (kind === "unforced") {
+        nextTag.errorPlayer = otherSide;
+        nextTag.shot = "Unforced error";
+      }
+    }
+
+    const nextTags = [...tags.slice(0, lastIdx), nextTag];
+    pointTagsRef.current = nextTags;
+    setPointTags(nextTags);
+
+    setMatchStats((current) => {
+      let aces = current.aces;
+      let winners = current.winners;
+      let unforcedErrors = current.unforcedErrors;
+      if (prevTag.acePlayer !== undefined) aces = decrementPair(aces, prevTag.acePlayer);
+      if (prevTag.winnerPlayer !== undefined) winners = decrementPair(winners, prevTag.winnerPlayer);
+      if (prevTag.errorPlayer !== undefined) unforcedErrors = decrementPair(unforcedErrors, prevTag.errorPlayer);
+
+      if (nextTag.acePlayer !== undefined) aces = incrementPair(aces, nextTag.acePlayer);
+      if (nextTag.winnerPlayer !== undefined) winners = incrementPair(winners, nextTag.winnerPlayer);
+      if (nextTag.errorPlayer !== undefined) unforcedErrors = incrementPair(unforcedErrors, nextTag.errorPlayer);
+
+      return { ...current, aces, winners, unforcedErrors };
+    });
+
+    const players = matchRef.current.players;
+    const scorerName = players[scorer];
+    const updatedPlayText =
+      nextTag.acePlayer !== undefined
+        ? `Ace by ${scorerName}`
+        : nextTag.winnerPlayer !== undefined
+          ? `Winner by ${scorerName}`
+          : nextTag.forcedErrorPlayer !== undefined
+            ? `Forced error by ${players[otherSide]} → Point ${scorerName}`
+            : nextTag.errorPlayer !== undefined
+              ? `Unforced error by ${players[otherSide]} → Point ${scorerName}`
+              : `Point ${scorerName}`;
+
+    setLivePlayByPlay((current) => {
+      if (!current.length) return current;
+      return [{ ...current[0], text: updatedPlayText }, ...current.slice(1)];
+    });
+
+    playUiSound("tap", matchOptionsRef.current.soundEnabled);
+    showMessage(isSameToggle ? "Cleared tag on last point" : `Last point tagged: ${nextTag.shot} (${scorerName})`);
   }
 
   function addPoint(player: 0 | 1, tag: PointTag = {}) {
@@ -683,12 +991,18 @@ export default function App() {
       return;
     }
 
+    const server = activeMatch.server;
+    const usedServe: 1 | 2 = tag.serveUsed ?? serveAttemptRef.current;
     const next = scorePoint(activeMatch, player);
     matchRef.current = next;
     setMatch(next);
+    serveAttemptRef.current = 1;
+    setServeAttempt(1);
     const pointTag: PointTag = {
       ...tag,
       scorer: player,
+      serverSide: server,
+      serveUsed: usedServe,
       acePlayer: tag.acePlayer ?? (activePendingAce === player ? player : undefined),
       shot: tag.shot ?? activePendingShotTag,
       source: tag.source ?? (activePendingAce === player || activePendingShotTag ? "tap" : undefined)
@@ -698,6 +1012,48 @@ export default function App() {
       pointTagsRef.current = nextTags;
       return nextTags;
     });
+    setServeStats((current) => {
+      const firstServesTotal = incrementPair(current.firstServesTotal, server);
+      let firstServesIn = current.firstServesIn;
+      let firstServePointsWon = current.firstServePointsWon;
+      let secondServesTotal = current.secondServesTotal;
+      let secondServesIn = current.secondServesIn;
+      let secondServePointsWon = current.secondServePointsWon;
+      let doubleFaults = current.doubleFaults;
+
+      if (usedServe === 1) {
+        firstServesIn = incrementPair(firstServesIn, server);
+        if (player === server) {
+          firstServePointsWon = incrementPair(firstServePointsWon, server);
+        }
+      } else {
+        secondServesTotal = incrementPair(secondServesTotal, server);
+        if (pointTag.doubleFaultPlayer !== undefined) {
+          doubleFaults = incrementPair(doubleFaults, server);
+        } else {
+          secondServesIn = incrementPair(secondServesIn, server);
+          if (player === server) {
+            secondServePointsWon = incrementPair(secondServePointsWon, server);
+          }
+        }
+      }
+
+      return {
+        firstServesIn,
+        firstServesTotal,
+        firstServePointsWon,
+        secondServesIn,
+        secondServesTotal,
+        secondServePointsWon,
+        doubleFaults
+      };
+    });
+    if (pointTag.doubleFaultPlayer !== undefined) {
+      setMatchStats((current) => ({
+        ...current,
+        doubleFaults: incrementPair(current.doubleFaults ?? [0, 0], pointTag.doubleFaultPlayer!)
+      }));
+    }
     if (pointTag.acePlayer !== undefined) {
       setMatchStats((current) => ({ ...current, aces: incrementPair(current.aces, pointTag.acePlayer!) }));
     }
@@ -714,17 +1070,19 @@ export default function App() {
         : `${nextPts[0]}–${nextPts[1]}`;
     const scorerName = activeMatch.players[player];
     const playText =
-      pointTag.acePlayer !== undefined
-        ? `Ace by ${scorerName}`
-        : pointTag.winnerPlayer !== undefined
-          ? `${pointTag.shot || "Winner"} by ${scorerName}`
-          : pointTag.errorPlayer !== undefined
-            ? `Unforced error by ${activeMatch.players[pointTag.errorPlayer]} → Point ${scorerName}`
-            : pointTag.source === "ai"
-              ? `Point ${scorerName} (AI Live Score)`
-              : pointTag.shot
-                ? `${pointTag.shot} · Point ${scorerName}`
-                : `Point ${scorerName}`;
+      pointTag.doubleFaultPlayer !== undefined
+        ? `Double fault by ${activeMatch.players[pointTag.doubleFaultPlayer]} → Point ${scorerName}`
+        : pointTag.acePlayer !== undefined
+          ? `Ace by ${scorerName}`
+          : pointTag.winnerPlayer !== undefined
+            ? `${pointTag.shot || "Winner"} by ${scorerName}`
+            : pointTag.errorPlayer !== undefined
+              ? `Unforced error by ${activeMatch.players[pointTag.errorPlayer]} → Point ${scorerName}`
+              : pointTag.source === "ai"
+                ? `Point ${scorerName} (AI Live Score)`
+                : pointTag.shot
+                  ? `${pointTag.shot} · Point ${scorerName}`
+                  : `Point ${scorerName}`;
     setLivePlayByPlay((current) => [
       {
         id: safeRandomId(),
@@ -739,7 +1097,10 @@ export default function App() {
     clearPendingScoringTags();
     playUiSound(player === 0 ? "point" : "opponent", matchOptionsRef.current.soundEnabled);
     announceScore(next, activeMatch.players, pointTag, player, matchOptionsRef.current.voiceEnabled);
-    if (next.winner !== undefined) setScreen("complete");
+    if (next.winner !== undefined) {
+      setMatchMode("ended");
+      setScreen("complete");
+    }
   }
 
   function clearPendingScoringTags() {
@@ -873,9 +1234,8 @@ export default function App() {
       return;
     }
 
-    playUiSound("end", matchOptionsRef.current.soundEnabled);
     setVoiceStatus("Remote: match ended");
-    setScreen("complete");
+    finalizeEndMatch();
   }
 
   function handleSimulatorCommand(type: "pointA" | "pointB" | "aceA" | "aceB" | "undo" | "end") {
@@ -936,6 +1296,15 @@ export default function App() {
       return;
     }
 
+    if (serveAttemptRef.current === 2) {
+      serveAttemptRef.current = 1;
+      setServeAttempt(1);
+      setVoiceStatus(`1st serve · ${activeMatch.players[activeMatch.server]}`);
+      showMessage("Back to 1st serve");
+      playUiSound("undo", matchOptionsRef.current.soundEnabled);
+      return;
+    }
+
     if (!activeMatch.history.length) {
       showMessage("No point to undo");
       return;
@@ -950,6 +1319,47 @@ export default function App() {
       pointTagsRef.current = nextTags;
       return nextTags;
     });
+    if (lastTag?.serverSide !== undefined) {
+      const srv = lastTag.serverSide;
+      const used = lastTag.serveUsed ?? 1;
+      const scorer = lastTag.scorer;
+      setServeStats((current) => {
+        const firstServesTotal = decrementPair(current.firstServesTotal, srv);
+        let firstServesIn = current.firstServesIn;
+        let firstServePointsWon = current.firstServePointsWon;
+        let secondServesTotal = current.secondServesTotal;
+        let secondServesIn = current.secondServesIn;
+        let secondServePointsWon = current.secondServePointsWon;
+        let doubleFaults = current.doubleFaults;
+        if (used === 1) {
+          firstServesIn = decrementPair(firstServesIn, srv);
+          if (scorer === srv) firstServePointsWon = decrementPair(firstServePointsWon, srv);
+        } else {
+          secondServesTotal = decrementPair(secondServesTotal, srv);
+          if (lastTag.doubleFaultPlayer !== undefined) {
+            doubleFaults = decrementPair(doubleFaults, srv);
+          } else {
+            secondServesIn = decrementPair(secondServesIn, srv);
+            if (scorer === srv) secondServePointsWon = decrementPair(secondServePointsWon, srv);
+          }
+        }
+        return {
+          firstServesIn,
+          firstServesTotal,
+          firstServePointsWon,
+          secondServesIn,
+          secondServesTotal,
+          secondServePointsWon,
+          doubleFaults
+        };
+      });
+    }
+    if (lastTag?.doubleFaultPlayer !== undefined) {
+      setMatchStats((current) => ({
+        ...current,
+        doubleFaults: decrementPair(current.doubleFaults ?? [0, 0], lastTag.doubleFaultPlayer!)
+      }));
+    }
     if (lastTag?.acePlayer !== undefined) {
       setMatchStats((current) => ({ ...current, aces: decrementPair(current.aces, lastTag.acePlayer!) }));
     }
@@ -1059,6 +1469,10 @@ export default function App() {
   function startNewMatch() {
     setMatchMode("setup");
     setSaveStatus("");
+    setSavedMatchId("");
+    setServeStats(emptyServeStats);
+    setServeAttempt(1);
+    serveAttemptRef.current = 1;
     resetRemoteScoring();
     setLiveBroadcastId("");
     setLiveBroadcastSnapshot(undefined);
@@ -1317,6 +1731,10 @@ export default function App() {
     setMatch(nextMatch);
     setMatchStartedAt(Date.now());
     setMatchStats(emptyMatchStats);
+    setServeStats(emptyServeStats);
+    setServeAttempt(1);
+    serveAttemptRef.current = 1;
+    setSavedMatchId("");
     setLivePlayByPlay([]);
     setLiveBroadcastSnapshot(undefined);
     pointTagsRef.current = [];
@@ -1588,8 +2006,7 @@ export default function App() {
     }
 
     if (command.includes("end match") || command.includes("finish match")) {
-      playUiSound("end", matchOptionsRef.current.soundEnabled);
-      setScreen("complete");
+      finalizeEndMatch();
       return;
     }
 
@@ -1688,7 +2105,16 @@ export default function App() {
       matchOptionsRef.current.sideUserIds?.[0] || appUser.id,
       matchOptionsRef.current.sideUserIds?.[1] || ""
     ];
-    const record = createMatchRecord(match, appUser.id, elapsedMatchTime, matchStats, feedback, opponentFeedback, sideUserIds);
+    const record = createMatchRecord(
+      match,
+      appUser.id,
+      elapsedMatchTime,
+      matchStats,
+      feedback,
+      opponentFeedback,
+      sideUserIds,
+      { ended: true, serveStats }
+    );
     record.id = currentMatchId;
     record.clips = clippedHighlights.filter((clip) => clip.matchId === currentMatchId);
     const sharedRecords = createSharedMatchRecords(record, appUser.id);
@@ -1701,6 +2127,8 @@ export default function App() {
       setMatchRecordsStatus("Match save failed");
       return;
     }
+    setMatchMode("ended");
+    setSavedMatchId(currentMatchId);
     const nextRecords = [record, ...matchRecords.filter((item) => item.id !== record.id)].slice(0, 25);
     setMatchRecords(nextRecords);
     const profileWithFeedback = applySkillFeedback(profile, skillFeedback);
@@ -1769,15 +2197,105 @@ export default function App() {
     }
   }
 
+  async function handleEditSavedMatch(
+    recordId: string,
+    patch: { players: [string, string]; finalScore: string; createdAt: string; winner?: string }
+  ) {
+    const activeUser = appUser ?? (await getCurrentAppUser());
+    const result = await updateMatchRecord(activeUser.id, recordId, patch);
+    setMatchRecords((current) => {
+      const next: MatchRecord[] = current.map((item) =>
+        item.id === recordId
+          ? (result.record ?? {
+              ...item,
+              players: [patch.players[0].trim() || item.players[0], patch.players[1].trim() || item.players[1]] as [string, string],
+              finalScore: patch.finalScore.trim() || item.finalScore,
+              createdAt: patch.createdAt || item.createdAt,
+              winner: patch.winner,
+              status: "completed" as const
+            })
+          : item
+      );
+      const nextProfile = applyMatchProgression(profile, getPlayerProgression(next, profile.engagement));
+      setProfile(nextProfile);
+      void saveUserProfile(activeUser.id, nextProfile).catch(() => undefined);
+      return next;
+    });
+    showMessage(result.mode === "firebase" ? "Match updated & synced" : "Match updated locally");
+  }
+
+  async function handleDeleteSavedMatch(recordId: string) {
+    const activeUser = appUser ?? (await getCurrentAppUser());
+    const result = await deleteMatchRecord(activeUser.id, recordId);
+    if (savedMatchId === recordId) {
+      setSavedMatchId("");
+    }
+    setMatchRecords((current) => {
+      const next = current.filter((item) => item.id !== recordId);
+      setMatchRecordsStatus(next.length ? `${next.length} saved match${next.length === 1 ? "" : "es"}` : "No saved matches yet");
+      const nextProfile = applyMatchProgression(profile, getPlayerProgression(next, profile.engagement));
+      setProfile(nextProfile);
+      void saveUserProfile(activeUser.id, nextProfile).catch(() => undefined);
+      return next;
+    });
+    showMessage(result.mode === "firebase" ? "Match deleted from Firebase" : "Match deleted");
+  }
+
   async function createAccount(email: string, password: string) {
-    setAccountStatus("Creating account...");
+    const previousUserId = appUser?.id;
+    const wasGuest = Boolean(appUser?.isAnonymous);
+    const guestProfileSnapshot = profile;
+    const guestMatchesSnapshot = matchRecords;
+    setAccountStatus(wasGuest ? "Upgrading guest account..." : "Creating account...");
     try {
-      const appUser = await createEmailAccount(email, password);
-      finishSignedIn(appUser, { message: "Account created", navigateHome: true });
+      const nextUser = await createEmailAccount(email, password);
+      if (wasGuest && previousUserId && previousUserId !== nextUser.id) {
+        await migrateGuestMatchesToUser(previousUserId, nextUser.id);
+      } else if (wasGuest && guestMatchesSnapshot.length > 0) {
+        const synced = guestMatchesSnapshot.map((r) => ({ ...r, userId: nextUser.id }));
+        await saveMatchRecords(synced).catch(() => undefined);
+      }
+      if (wasGuest) {
+        await saveUserProfile(nextUser.id, guestProfileSnapshot).catch(() => undefined);
+      }
+      hydratedUserRef.current = nextUser.id;
+      await refreshMatchRecords(nextUser.id);
+      finishSignedIn(nextUser, {
+        message: wasGuest ? "Guest account upgraded · Verification email sent" : "Account created · Verification email sent",
+        navigateHome: true
+      });
     } catch (error) {
       setAccountStatus("Account creation failed");
       throw error;
     }
+  }
+
+  async function handleResendVerification() {
+    await resendVerificationEmail();
+    showMessage("Verification email sent");
+  }
+
+  async function handleRefreshVerification() {
+    const refreshed = await reloadCurrentAppUser();
+    if (refreshed) {
+      setAppUser(refreshed);
+      setAccountStatus(formatAccountStatus(refreshed));
+      showMessage(refreshed.emailVerified ? "Email verified!" : "Still waiting on verification — check your inbox");
+    }
+  }
+
+  async function handleDeleteAccount(passwordForReauth?: string) {
+    await deleteCurrentAccount(passwordForReauth);
+    hydratedUserRef.current = undefined;
+    setAppUser(undefined);
+    setMatchRecords([]);
+    setMatchMode("setup");
+    setSavedMatchId("");
+    setAccountStatus("Signed out");
+    setProfileSaveStatus("");
+    setAuthPhase("signed-out");
+    setScreen("home");
+    showMessage("Account permanently deleted");
   }
 
   async function resetPassword(email: string) {
@@ -1809,6 +2327,51 @@ export default function App() {
 
   if (activeRemoteParams) {
     return <RemoteControlScreen params={activeRemoteParams} onExitRemote={exitRemoteController} />;
+  }
+
+  if (emailAction) {
+    return (
+      <main className="app-shell">
+        <div className="phone-frame auth-frame">
+          <CourtLines />
+          <EmailActionScreen
+            mode={emailAction.mode}
+            oobCode={emailAction.oobCode}
+            onDone={async () => {
+              setEmailAction(undefined);
+              try {
+                const url = new URL(window.location.href);
+                url.searchParams.delete("mode");
+                url.searchParams.delete("oobCode");
+                url.searchParams.delete("apiKey");
+                url.searchParams.delete("lang");
+                url.searchParams.delete("continueUrl");
+                window.history.replaceState({}, "", `${url.pathname}${url.search}`);
+              } catch {
+                // Ignore URL cleanup errors
+              }
+              await handleRefreshVerification().catch(() => undefined);
+            }}
+          />
+          {appMessage && <div className="toast">{appMessage}</div>}
+        </div>
+      </main>
+    );
+  }
+
+  if (autoPairingCode) {
+    return (
+      <main className="app-shell">
+        <div className="phone-frame auth-frame">
+          <CourtLines />
+          <section className="screen content splash-screen">
+            <AceTrackWordmark />
+            <p className="eyebrow">Connecting Tripod Remote</p>
+            <h1>Pairing #{formatPairCode(autoPairingCode)}…</h1>
+          </section>
+        </div>
+      </main>
+    );
   }
 
   if (watchId) {
@@ -1866,10 +2429,17 @@ export default function App() {
             <span>{featureFlags.announcementBanner.trim()}</span>
           </div>
         )}
+        {!pwa.isOnline && (
+          <div className="offline-courtside-banner" role="status">
+            <span>Offline courtside mode · Scores save locally & sync when back online</span>
+          </div>
+        )}
         {screen === "home" && (
           <HomeScreen
             currentUserId={appUser?.id}
             featureFlags={effectiveFlags}
+            hasActiveLiveMatch={matchMode === "playing"}
+            liveMatchSummary={`${match.players[0]} vs ${match.players[1]} · ${getLiveScoreSummary(match)} (${pointDisplay[0]}–${pointDisplay[1]})`}
             incomingChallenges={incomingChallenges}
             matchRecords={matchRecords}
             matchRecordsStatus={matchRecordsStatus}
@@ -1880,10 +2450,12 @@ export default function App() {
             onNavigate={setScreen}
             onOpenAiCamera={openLiveWithAiCamera}
             onOpenPairRemote={() => setTripodModalMode("join")}
+            onResumeMatch={() => setScreen("live")}
+            onEndActiveMatch={() => finalizeEndMatch("Match ended")}
             onStartMatch={startNewMatch}
           />
         )}
-        {screen === "live" && matchMode === "setup" && (
+        {screen === "live" && matchMode !== "playing" && (
           <MatchSetupScreen
             options={matchOptions}
             profileName={displayProfile.name}
@@ -1901,10 +2473,13 @@ export default function App() {
             currentMatchId={currentMatchId}
             featureFlags={effectiveFlags}
             isVoiceListening={isVoiceListening}
+            lastPointTag={pointTags.at(-1)}
             liveBroadcastBusy={broadcastBusy}
             liveBroadcastUrl={liveBroadcastId ? getLiveBroadcastUrl(liveBroadcastId, liveBroadcastSnapshot) : ""}
             match={match}
             matchStats={matchStats}
+            serveStats={serveStats}
+            serveAttempt={serveAttempt}
             matchWinner={match.winner}
             options={matchOptions}
             playerNames={match.players}
@@ -1939,6 +2514,8 @@ export default function App() {
             onCopyLiveLink={copyLiveBroadcastLink}
             onGoLive={goLiveBroadcast}
             onPoint={addPoint}
+            onServeFault={recordServeFault}
+            onRetroTag={retroTagLastPoint}
             onAceTag={toggleAceTag}
             onSoundToggle={toggleSound}
             onShareLiveLink={shareLiveBroadcastLink}
@@ -1946,11 +2523,8 @@ export default function App() {
             onToggleAiCamera={() => setShowAiCamera((open) => !open)}
             onVoiceRefereeToggle={toggleVoiceReferee}
             onUndo={undoMatchAction}
-            onComplete={() => setScreen("complete")}
-            onEndMatch={() => {
-              playUiSound("end", matchOptions.soundEnabled);
-              setScreen("complete");
-            }}
+            onComplete={() => finalizeEndMatch()}
+            onEndMatch={() => finalizeEndMatch("Match completed")}
             onExit={() => setScreen("home")}
             onNewMatch={startNewMatch}
             onShareRemote={shareRemoteLink}
@@ -1969,7 +2543,9 @@ export default function App() {
             finalScore={finalScore}
             feedback={skillFeedback}
             opponentFeedback={opponentSkillFeedback}
+            isSaved={savedMatchId === currentMatchId}
             matchStats={matchStats}
+            serveStats={serveStats}
             playerNames={match.players}
             profile={displayProfile}
             saveStatus={saveStatus}
@@ -1989,12 +2565,18 @@ export default function App() {
             activeFilter={activeFilter}
             clipsVersion={clipsVersion}
             currentMatch={match}
+            hasActiveLiveMatch={matchMode === "playing"}
+            liveMatchSummary={`${match.players[0]} vs ${match.players[1]} · ${getLiveScoreSummary(match)} (${pointDisplay[0]}–${pointDisplay[1]})`}
             initialTab={highlightsInitialTab}
             matchRecords={matchRecords}
             matchRecordsStatus={matchRecordsStatus}
             profile={displayProfile}
             onAction={showMessage}
             onAwardXp={awardProfileXp}
+            onDeleteMatch={handleDeleteSavedMatch}
+            onEditMatch={handleEditSavedMatch}
+            onResumeMatch={() => setScreen("live")}
+            onStartRematch={(opponentName) => startChallenge(opponentName)}
             onFilter={setActiveFilter}
             clips={clippedHighlights}
             soundEnabled={matchOptions.soundEnabled}
@@ -2018,9 +2600,11 @@ export default function App() {
           <SocialScreen
             activeTab={socialTab}
             appUser={appUser}
+            highlightedOpenMatchId={highlightedOpenMatchId}
             profile={displayProfile}
             onAction={showMessage}
             onAwardXp={awardProfileXp}
+            onClearHighlight={() => setHighlightedOpenMatchId(undefined)}
             onStartChallenge={startChallenge}
             onSocialChanged={() => appUser && refreshIncomingActions(appUser.id)}
             onTab={setSocialTab}
@@ -2029,12 +2613,17 @@ export default function App() {
         {screen === "profile" && (
           <ProfileScreen
             accountStatus={accountStatus}
+            canInstall={pwa.canInstall}
             defaultPlan={featureFlags.defaultPlan}
             isAdmin={isAdmin}
+            matchRecords={matchRecords}
             profile={displayProfile}
             progression={progression}
             profileSaveStatus={profileSaveStatus}
+            userEmail={appUser?.email}
+            userId={appUser?.id}
             onAction={showMessage}
+            onInstallApp={pwa.promptInstall}
             onNavigate={setScreen}
             onSaveProfile={async (nextProfile) => {
               await persistProfile(nextProfile, "Profile saved");
@@ -2047,7 +2636,10 @@ export default function App() {
             appUser={appUser}
             onAnonymous={continueAnonymously}
             onCreate={createAccount}
+            onDeleteAccount={handleDeleteAccount}
             onNavigate={setScreen}
+            onRefreshVerification={handleRefreshVerification}
+            onResendVerification={handleResendVerification}
             onResetPassword={resetPassword}
             onSignIn={signInAccount}
             onSignOut={signOutAccount}
@@ -2115,6 +2707,8 @@ export default function App() {
 function HomeScreen({
   currentUserId,
   featureFlags,
+  hasActiveLiveMatch,
+  liveMatchSummary,
   incomingChallenges,
   matchRecords,
   matchRecordsStatus,
@@ -2125,10 +2719,14 @@ function HomeScreen({
   onNavigate,
   onOpenAiCamera,
   onOpenPairRemote,
+  onResumeMatch,
+  onEndActiveMatch,
   onStartMatch
 }: {
   currentUserId?: string;
   featureFlags: AppFeatureFlags;
+  hasActiveLiveMatch?: boolean;
+  liveMatchSummary?: string;
   incomingChallenges: SocialAction[];
   matchRecords: MatchRecord[];
   matchRecordsStatus: string;
@@ -2139,6 +2737,8 @@ function HomeScreen({
   onNavigate: (screen: Screen) => void;
   onOpenAiCamera: () => void;
   onOpenPairRemote: () => void;
+  onResumeMatch?: () => void;
+  onEndActiveMatch?: () => void;
   onStartMatch: () => void;
 }) {
   const latestMatch = matchRecords[0];
@@ -2148,7 +2748,7 @@ function HomeScreen({
     <section className="screen content home-screen">
       <header className="topbar">
         <div>
-          <p className="eyebrow"><span className="status-dot" /> Live</p>
+          <p className="eyebrow"><span className="status-dot" /> {hasActiveLiveMatch ? "Match in progress" : "Ready"}</p>
           <h1>Play smarter. Every point counts.</h1>
           <p className="hero-copy">Connect, compete, and improve your game.</p>
         </div>
@@ -2160,6 +2760,25 @@ function HomeScreen({
           <Bell size={21} />
         </button>
       </header>
+
+      {hasActiveLiveMatch && onResumeMatch && (
+        <article className="resume-live-banner" role="region" aria-label="Match in progress">
+          <div className="resume-live-copy">
+            <p className="eyebrow"><span className="status-dot" /> Live Match Paused</p>
+            <strong>{liveMatchSummary || "Match in progress"}</strong>
+          </div>
+          <div className="resume-live-actions">
+            <button type="button" className="hero-action compact" onClick={onResumeMatch}>
+              <Play size={16} /> Resume Match
+            </button>
+            {onEndActiveMatch && (
+              <button type="button" className="ghost-button" onClick={onEndActiveMatch}>
+                End Match
+              </button>
+            )}
+          </div>
+        </article>
+      )}
 
       <h2 className="section-title">Get started</h2>
       <div className="start-grid">
@@ -2229,6 +2848,14 @@ function HomeScreen({
         records={matchRecords}
         onStartMatch={onStartMatch}
       />
+
+      <CourtWeatherCard />
+
+      <ProLiveScoresCard />
+
+      <RankingsH2hCard />
+
+      <TennisNewsHomeCard />
     </section>
   );
 }
@@ -2339,7 +2966,29 @@ function MatchSetupScreen({
   onStartTripodSetup: (options: MatchOptions) => void;
   onUpdate: (options: MatchOptions) => void;
 }) {
-  const currentOptions = normalizeMatchOptions(options, profileName);
+  // Preserve interior & trailing spaces while typing; normalizeMatchOptions trims only on submit
+  const currentOptions: MatchOptions = {
+    ...defaultMatchOptions,
+    ...options,
+    sideUserIds: [options.sideUserIds?.[0] ?? "", options.sideUserIds?.[1] ?? ""],
+    sideA: [
+      options.sideA?.[0] !== undefined ? options.sideA[0] : profileName || defaultMatchOptions.sideA[0],
+      options.sideA?.[1] !== undefined ? options.sideA[1] : defaultMatchOptions.sideA[1]
+    ],
+    sideB: [
+      options.sideB?.[0] !== undefined ? options.sideB[0] : defaultMatchOptions.sideB[0],
+      options.sideB?.[1] !== undefined ? options.sideB[1] : defaultMatchOptions.sideB[1]
+    ],
+    server: options.singles ? (options.server >= 2 ? 2 : 0) : options.server
+  };
+  const displaySideA: [string, string] = [
+    currentOptions.sideA[0].trim() || profileName || defaultMatchOptions.sideA[0],
+    currentOptions.sideA[1].trim() || defaultMatchOptions.sideA[1]
+  ];
+  const displaySideB: [string, string] = [
+    currentOptions.sideB[0].trim() || defaultMatchOptions.sideB[0],
+    currentOptions.sideB[1].trim() || defaultMatchOptions.sideB[1]
+  ];
   const visibleNameIndexes: Array<0 | 1> = currentOptions.singles ? [0] : [0, 1];
   const serverSide = currentOptions.server >= 2 ? 1 : 0;
   const serverChoices = [
@@ -2347,15 +2996,15 @@ function MatchSetupScreen({
       side: 0,
       server: 0 as const,
       players: currentOptions.singles
-        ? [{ label: "1", name: currentOptions.sideA[0] }]
-        : currentOptions.sideA.map((name, index) => ({ label: String(index + 1), name }))
+        ? [{ label: "1", name: displaySideA[0] }]
+        : displaySideA.map((name, index) => ({ label: String(index + 1), name }))
     },
     {
       side: 1,
       server: 2 as const,
       players: currentOptions.singles
-        ? [{ label: "2", name: currentOptions.sideB[0] }]
-        : currentOptions.sideB.map((name, index) => ({ label: String(index + 3), name }))
+        ? [{ label: "2", name: displaySideB[0] }]
+        : displaySideB.map((name, index) => ({ label: String(index + 3), name }))
     }
   ];
 
@@ -2485,7 +3134,7 @@ function MatchSetupScreen({
       <div className="setup-bottom-actions">
         <button className="hero-action match-start-button" onClick={() => onStart(currentOptions)}>Start Match</button>
         <button className="ghost-button setup-pair-join-btn" type="button" onClick={onOpenPairRemote}>
-          <Radio size={15} /> Control Another Tripod (Enter 6-Digit Code)
+          <Radio size={15} /> Control Another Tripod · 6-Digit Code
         </button>
       </div>
     </section>
@@ -2497,10 +3146,13 @@ function LiveMatchScreen({
   currentMatchId,
   featureFlags,
   isVoiceListening,
+  lastPointTag,
   liveBroadcastBusy,
   liveBroadcastUrl,
   match,
   matchStats,
+  serveStats,
+  serveAttempt,
   options,
   playerNames,
   pendingAce,
@@ -2525,6 +3177,8 @@ function LiveMatchScreen({
   onCopyLiveLink,
   onGoLive,
   onPoint,
+  onServeFault,
+  onRetroTag,
   onSoundToggle,
   onShareLiveLink,
   onStopLive,
@@ -2548,10 +3202,13 @@ function LiveMatchScreen({
   currentMatchId: string;
   featureFlags: AppFeatureFlags;
   isVoiceListening: boolean;
+  lastPointTag?: PointTag;
   liveBroadcastBusy: boolean;
   liveBroadcastUrl: string;
   match: MatchState;
   matchStats: MatchStatsInput;
+  serveStats: ServeStats;
+  serveAttempt: 1 | 2;
   options: MatchOptions;
   playerNames: [string, string];
   pendingAce?: 0 | 1;
@@ -2576,6 +3233,8 @@ function LiveMatchScreen({
   onCopyLiveLink: () => void;
   onGoLive: () => void;
   onPoint: (player: 0 | 1) => void;
+  onServeFault: () => void;
+  onRetroTag: (kind: RetroTagKind) => void;
   onSoundToggle: () => void;
   onShareLiveLink: () => void;
   onStopLive: () => void;
@@ -2595,13 +3254,16 @@ function LiveMatchScreen({
   onShowWatchSimulator: () => void;
   onClipPoint: (tag?: HighlightTag, title?: string) => void;
 }) {
+  const [confirmEndOpen, setConfirmEndOpen] = useState(false);
   const sideLabels = playerNames;
   const compactSideLabels = sideLabels.map(getCompactSideName) as [string, string];
   const scoringStatus = pendingAce !== undefined
     ? `Ace tagged for ${sideLabels[pendingAce]} · tap Point ${compactSideLabels[pendingAce]}`
     : pendingShotTag
       ? `${pendingShotTag} tagged · score next point`
-    : voiceStatus;
+      : serveAttempt === 2
+        ? `2nd serve · ${sideLabels[server]}`
+        : voiceStatus;
   const voiceExamples = [
     `point ${compactSideLabels[0]}`,
     `point player 2`,
@@ -2656,19 +3318,27 @@ function LiveMatchScreen({
           )}
           <button onClick={onNewMatch}><Play size={14} /> New</button>
           <button onClick={onExit}><LogOut size={14} /> Exit</button>
-          <button className="danger" onClick={onEndMatch}><Trophy size={14} /> End</button>
+          <button className="danger" onClick={() => setConfirmEndOpen(true)}><Trophy size={14} /> End</button>
         </div>
       </div>
 
       <div className="live-score-stage">
         <div className={server === 0 ? "live-side-name left serving" : "live-side-name left"}>
           <strong>{sideLabels[0]}</strong>
-          {server === 0 && <span className="serving-badge">Serving</span>}
+          {server === 0 && (
+            <span className={serveAttempt === 2 ? "serving-badge is-second-serve" : "serving-badge"}>
+              {serveAttempt === 2 ? "2nd Serve" : "Serving"}
+            </span>
+          )}
         </div>
         <TennisBall />
         <div className={server === 1 ? "live-side-name right serving" : "live-side-name right"}>
           <strong>{sideLabels[1]}</strong>
-          {server === 1 && <span className="serving-badge">Serving</span>}
+          {server === 1 && (
+            <span className={serveAttempt === 2 ? "serving-badge is-second-serve" : "serving-badge"}>
+              {serveAttempt === 2 ? "2nd Serve" : "Serving"}
+            </span>
+          )}
         </div>
         <div className={scoreClassA}>{pointDisplay[0]}</div>
         <div className={scoreClassB}>{pointDisplay[1]}</div>
@@ -2761,6 +3431,7 @@ function LiveMatchScreen({
       <LiveStatsCard
         match={match}
         matchStats={matchStats}
+        serveStats={serveStats}
         momentumChart={<MomentumChart history={match.history} finalState={match} />}
       />
       {featureFlags.watchRemote && (
@@ -2831,6 +3502,22 @@ function LiveMatchScreen({
           <span className="action-icon"><Plus size={26} /></span>
           <span className="action-label">Point {compactSideLabels[1]}{pendingAce === 1 ? " + ace" : ""}</span>
         </button>
+        <button
+          type="button"
+          className={serveAttempt === 2 ? "match-action serve-fault-btn is-second" : "match-action serve-fault-btn"}
+          onClick={onServeFault}
+        >
+          <span className="action-icon"><Target size={22} /></span>
+          <span className="action-label">
+            {serveAttempt === 1
+              ? `1st Serve Fault (${compactSideLabels[server]})`
+              : `Double Fault (${compactSideLabels[server]})`}
+          </span>
+        </button>
+        <button className="match-action" onClick={onUndo}>
+          <span className="action-icon"><RotateCcw size={24} /></span>
+          <span className="action-label">Undo</span>
+        </button>
         <button className={pendingAce === 0 ? "match-action ace active" : "match-action ace"} onClick={() => onAceTag(0)}>
           <span className="action-icon"><Zap size={24} /></span>
           <span className="action-label">{pendingAce === 0 ? "Ace tagged" : `Tag ace ${compactSideLabels[0]}`}</span>
@@ -2838,10 +3525,6 @@ function LiveMatchScreen({
         <button className={pendingAce === 1 ? "match-action ace opponent active" : "match-action ace opponent"} onClick={() => onAceTag(1)}>
           <span className="action-icon"><Zap size={24} /></span>
           <span className="action-label">{pendingAce === 1 ? "Ace tagged" : `Tag ace ${compactSideLabels[1]}`}</span>
-        </button>
-        <button className="match-action" onClick={onUndo}>
-          <span className="action-icon"><RotateCcw size={24} /></span>
-          <span className="action-label">Undo</span>
         </button>
         {featureFlags.voiceScoring && (
           <button className={isVoiceListening ? "match-action listening" : "match-action"} onClick={onVoiceToggle}>
@@ -2867,7 +3550,73 @@ function LiveMatchScreen({
         )}
       </div>
 
+      {lastPointTag?.scorer !== undefined && lastPointTag.doubleFaultPlayer === undefined && (
+        <div className="retro-tag-bar" role="group" aria-label="Tag last scored point">
+          <span className="retro-tag-label">
+            Last point · <strong>{sideLabels[lastPointTag.scorer]}</strong>:
+          </span>
+          <div className="retro-tag-pills">
+            <button
+              type="button"
+              className={lastPointTag.acePlayer !== undefined ? "active" : ""}
+              onClick={() => onRetroTag("ace")}
+            >
+              Ace
+            </button>
+            <button
+              type="button"
+              className={lastPointTag.winnerPlayer !== undefined ? "active" : ""}
+              onClick={() => onRetroTag("winner")}
+            >
+              Winner
+            </button>
+            <button
+              type="button"
+              className={lastPointTag.forcedErrorPlayer !== undefined ? "active" : ""}
+              onClick={() => onRetroTag("forced")}
+            >
+              Forced Err
+            </button>
+            <button
+              type="button"
+              className={lastPointTag.errorPlayer !== undefined && lastPointTag.doubleFaultPlayer === undefined ? "active" : ""}
+              onClick={() => onRetroTag("unforced")}
+            >
+              Unforced Err
+            </button>
+          </div>
+        </div>
+      )}
+
       {matchWinner !== undefined && <button className="ghost-button" onClick={onComplete}>View recap</button>}
+
+      {confirmEndOpen && (
+        <div className="confirm-modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm End Match">
+          <div className="confirm-modal-card">
+            <p className="eyebrow"><AlertTriangle size={14} /> Confirm Courtside Action</p>
+            <h2>End this match?</h2>
+            <p>
+              <strong>{sideLabels[0]} vs {sideLabels[1]}</strong> · {getLiveScoreSummary(match)} ({pointDisplay[0]}–{pointDisplay[1]}).
+              Ending marks this match as <b>Completed</b> and opens your match summary to save.
+            </p>
+            <div className="confirm-modal-actions">
+              <button type="button" className="ghost-button" onClick={() => setConfirmEndOpen(false)}>
+                Keep Playing
+              </button>
+              <button
+                type="button"
+                className="hero-action compact danger-cta"
+                onClick={() => {
+                  setConfirmEndOpen(false);
+                  onEndMatch();
+                }}
+              >
+                <Trophy size={16} /> End Match
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -2877,9 +3626,11 @@ function CompleteScreen({
   elapsedTime,
   feedback,
   opponentFeedback,
+  isSaved,
   winnerName,
   finalScore,
   matchStats,
+  serveStats,
   playerNames,
   profile,
   sets,
@@ -2895,9 +3646,11 @@ function CompleteScreen({
   elapsedTime: string;
   feedback: SkillFeedback;
   opponentFeedback: SkillFeedback;
+  isSaved: boolean;
   winnerName: string;
   finalScore: string;
   matchStats: MatchStatsInput;
+  serveStats: ServeStats;
   playerNames: [string, string];
   profile: UserProfile;
   sets: ReturnType<typeof getCompletedSets>;
@@ -2917,67 +3670,86 @@ function CompleteScreen({
     matchStats,
     feedbackSummary
   );
+  const isSaving = saveStatus === "Saving...";
+  const firstServePct0 = serveStats.firstServesTotal[0]
+    ? Math.round((serveStats.firstServesIn[0] / serveStats.firstServesTotal[0]) * 100)
+    : 0;
+  const firstServePct1 = serveStats.firstServesTotal[1]
+    ? Math.round((serveStats.firstServesIn[1] / serveStats.firstServesTotal[1]) * 100)
+    : 0;
 
   return (
     <section className="screen content complete-screen">
-      <div className="celebration">
-        <p className="eyebrow"><span className="status-dot" /> Match Complete</p>
-        <h1>{winnerName ? `${winnerName} wins` : "Match ended"}</h1>
-        <p>{finalScore}</p>
-      </div>
-
-      <div className="complete-score">
-        <PlayerScore name={playerNames[0]} meta={profile.rating} avatar={profile.avatar} photoDataUrl={profile.photoDataUrl} portrait={profile.portrait} score={getDisplayScoreForSide(sets, 0)} />
-        <div className="divider">vs</div>
-        <PlayerScore name={playerNames[1]} meta="Opponent" avatar={getInitials(playerNames[1])} portrait={opponent.portrait} score={getDisplayScoreForSide(sets, 1)} />
-      </div>
-
-      <SetTable playerNames={playerNames} profile={profile} sets={sets} full title="Set by set" />
-
-      <MomentumChart history={history} finalState={match} />
-
-      <div className="match-stats">
-        <div className="section-row">
-          <p className="eyebrow">Match stats</p>
-          <span>Match time {elapsedTime}</span>
+      <div className="complete-col-primary">
+        <div className="celebration">
+          <p className="eyebrow"><span className="status-dot" /> Match Complete</p>
+          <h1>{winnerName ? `${winnerName} wins` : "Match completed"}</h1>
+          <p>{finalScore}</p>
         </div>
-        <div className="earned-points-card">
-          <strong>+{estimatedPoints} pts</strong>
-          <span>Score margin, games won, result, aces, and feedback bonus</span>
+
+        <div className="complete-score">
+          <PlayerScore name={playerNames[0]} meta={profile.rating} avatar={getInitials(playerNames[0])} photoDataUrl={profile.photoDataUrl} portrait={profile.portrait} score={getDisplayScoreForSide(sets, 0)} />
+          <div className="divider">vs</div>
+          <PlayerScore name={playerNames[1]} meta="Opponent" avatar={getInitials(playerNames[1])} portrait={opponent.portrait} score={getDisplayScoreForSide(sets, 1)} />
         </div>
-        <StatBalance label="Aces" values={matchStats.aces} />
-        <StatBalance label="Winners" values={matchStats.winners} />
-        <StatBalance label="Unforced Errors" values={matchStats.unforcedErrors} />
-        {!hasTrackedStats(matchStats) && (
-          <p className="save-status">Only scored points were tracked. Tag an ace first, then tap that player's point to record ace stats.</p>
-        )}
+
+        <SetTable playerNames={playerNames} profile={profile} sets={sets} full title="Set by set" />
+
+        <MomentumChart history={history} finalState={match} />
       </div>
 
-      <FeedbackCard
-        feedback={feedback}
-        skills={profile.skills}
-        subtitle="Have your opponent use up to five tokens for your skills. Each vote adds a 1% match-points bonus."
-        summary={feedbackSummary}
-        title={`Opponent votes for ${playerNames[0]}`}
-        onChange={onSkillFeedback}
-      />
+      <div className="complete-col-secondary">
+        <div className="match-stats">
+          <div className="section-row">
+            <p className="eyebrow">Match stats</p>
+            <span>Match time {elapsedTime}</span>
+          </div>
+          <div className="earned-points-card">
+            <strong>+{estimatedPoints} pts</strong>
+            <span>Score margin, games won, result, aces, and feedback bonus</span>
+          </div>
+          <StatBalance label="1st Serve %" values={[firstServePct0, firstServePct1]} />
+          <StatBalance label="Aces" values={matchStats.aces} />
+          <StatBalance label="Double Faults" values={serveStats.doubleFaults} />
+          <StatBalance label="Winners" values={matchStats.winners} />
+          <StatBalance label="Unforced Errors" values={matchStats.unforcedErrors} />
+          {!hasTrackedStats(matchStats) && !serveStats.firstServesTotal[0] && !serveStats.firstServesTotal[1] && (
+            <p className="save-status">Tip: Score points with one tap, then use the Last Point tag bar for Aces, Winners, or Errors.</p>
+          )}
+        </div>
 
-      <FeedbackCard
-        feedback={opponentFeedback}
-        skills={profile.skills.map(([skill]) => [skill, 0] as [string, number])}
-        showSkillValue={false}
-        subtitle={`Your vote for ${playerNames[1]} is saved with the match card. It does not change your own skills.`}
-        summary={opponentFeedbackSummary}
-        title={`You vote for ${playerNames[1]}`}
-        onChange={onOpponentSkillFeedback}
-      />
+        <FeedbackCard
+          feedback={feedback}
+          skills={profile.skills}
+          subtitle="Have your opponent use up to five tokens for your skills. Each vote adds a 1% match-points bonus."
+          summary={feedbackSummary}
+          title={`Opponent votes for ${playerNames[0]}`}
+          onChange={onSkillFeedback}
+        />
 
-      <div className="stack">
-        <button className="hero-action compact" onClick={onSave}><Bookmark size={20} /> Save Match</button>
-        <p className="save-status">{saveStatus || `Backend: ${backendMode === "firebase" ? "Firebase" : "local"}`}</p>
-        <div className="button-pair">
-          <button className="ghost-button" onClick={() => onNavigate("highlights")}><Share2 size={18} /> Create Share Card</button>
-          <button className="ghost-button" onClick={() => onNavigate("highlights")}><Play size={18} /> View Match Cards</button>
+        <FeedbackCard
+          feedback={opponentFeedback}
+          skills={profile.skills.map(([skill]) => [skill, 0] as [string, number])}
+          showSkillValue={false}
+          subtitle={`Your vote for ${playerNames[1]} is saved with the match card. It does not change your own skills.`}
+          summary={opponentFeedbackSummary}
+          title={`You vote for ${playerNames[1]}`}
+          onChange={onOpponentSkillFeedback}
+        />
+
+        <div className="stack">
+          <button
+            className={isSaved ? "hero-action compact is-saved-btn" : "hero-action compact"}
+            disabled={isSaved || isSaving}
+            onClick={onSave}
+          >
+            {isSaved ? <><Check size={20} /> Saved</> : isSaving ? "Saving..." : <><Bookmark size={20} /> Save Match</>}
+          </button>
+          <p className="save-status">{saveStatus || `Backend: ${backendMode === "firebase" ? "Firebase" : "local"}`}</p>
+          <div className="button-pair">
+            <button className="ghost-button" onClick={() => onNavigate("highlights")}><Share2 size={18} /> Create Share Card</button>
+            <button className="ghost-button" onClick={() => onNavigate("highlights")}><Play size={18} /> View Match Cards</button>
+          </div>
         </div>
       </div>
     </section>
@@ -2988,12 +3760,18 @@ function HighlightsScreen({
   activeFilter,
   clipsVersion,
   currentMatch,
+  hasActiveLiveMatch,
+  liveMatchSummary,
   initialTab = "cards",
   matchRecords,
   matchRecordsStatus,
   profile,
   onAction,
   onAwardXp,
+  onDeleteMatch,
+  onEditMatch,
+  onResumeMatch,
+  onStartRematch,
   onFilter,
   clips,
   soundEnabled
@@ -3001,21 +3779,39 @@ function HighlightsScreen({
   activeFilter: string;
   clipsVersion: number;
   currentMatch: MatchState;
-  initialTab?: "cards" | "clips";
+  hasActiveLiveMatch?: boolean;
+  liveMatchSummary?: string;
+  initialTab?: "cards" | "career" | "clips";
   matchRecords: MatchRecord[];
   matchRecordsStatus: string;
   profile: UserProfile;
   onAction: (message: string) => void;
   onAwardXp: (id: string, reward: EngagementReward) => Promise<boolean>;
+  onDeleteMatch: (recordId: string) => Promise<void>;
+  onEditMatch: (
+    recordId: string,
+    patch: { players: [string, string]; finalScore: string; createdAt: string; winner?: string }
+  ) => Promise<void>;
+  onResumeMatch?: () => void;
+  onStartRematch?: (opponentName: string) => void;
   onFilter: (filter: string) => void;
   clips: HighlightClip[];
   soundEnabled: boolean;
 }) {
-  const [displayMode, setDisplayMode] = useState<"cards" | "clips">(initialTab);
+  const [displayMode, setDisplayMode] = useState<"cards" | "career" | "clips">(initialTab);
   useEffect(() => {
     setDisplayMode(initialTab);
   }, [initialTab]);
   const [expandedRecordId, setExpandedRecordId] = useState<string | null>(null);
+  const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<{
+    playerA: string;
+    playerB: string;
+    finalScore: string;
+    winnerSide: "0" | "1" | "none";
+    dateIso: string;
+  } | null>(null);
+  const [deletingRecordId, setDeletingRecordId] = useState<string | null>(null);
   const [selectedClip, setSelectedClip] = useState<HighlightClip | null>(null);
   const [shareCard, setShareCard] = useState("");
   const [theme, setTheme] = useState<"classic" | "neon" | "retro" | "cyberpunk" | "vintage">("classic");
@@ -3026,11 +3822,29 @@ function HighlightsScreen({
   const [commentaryStyle, setCommentaryStyle] = useState<"none" | "dramatic" | "professional" | "cocky" | "epic">("professional");
   const [sticker, setSticker] = useState<"none" | "winner" | "ace" | "matchpoint" | "unbeatable">("none");
   const [isAnimated, setIsAnimated] = useState(true);
-  const [shareRecord, setShareRecord] = useState<MatchRecord>(() => matchRecords[0] ?? createUnsavedMatchPreview(currentMatch));
+  const [selectedShareMatchId, setSelectedShareMatchId] = useState<string>(() => matchRecords[0]?.id ?? "__draft__");
 
   useEffect(() => {
-    setShareRecord(matchRecords[0] ?? createUnsavedMatchPreview(currentMatch));
-  }, [matchRecords, currentMatch]);
+    if (matchRecords.length > 0) {
+      if (selectedShareMatchId === "__draft__" || !matchRecords.some((r) => r.id === selectedShareMatchId)) {
+        setSelectedShareMatchId(matchRecords[0].id);
+      }
+    } else {
+      setSelectedShareMatchId("__draft__");
+    }
+  }, [matchRecords, selectedShareMatchId]);
+
+  const draftPreview = useMemo(
+    () =>
+      hasActiveLiveMatch
+        ? createUnsavedMatchPreview(currentMatch)
+        : createUnsavedMatchPreview(createMatch([profile.name || "Player", "Opponent"])),
+    [hasActiveLiveMatch, currentMatch, profile.name]
+  );
+  const shareRecord = useMemo(
+    () => matchRecords.find((r) => r.id === selectedShareMatchId) ?? matchRecords[0] ?? draftPreview,
+    [matchRecords, selectedShareMatchId, draftPreview]
+  );
 
   useEffect(() => {
     if (shareCard) {
@@ -3044,10 +3858,14 @@ function HighlightsScreen({
       });
       setShareCard(card);
     }
-  }, [theme, ratio, showStats, showSets, showCourt, commentaryStyle, sticker, isAnimated]);
+  }, [shareRecord, profile, theme, ratio, showStats, showSets, showCourt, commentaryStyle, sticker, isAnimated]);
 
-  function generateShareCard() {
-    const card = createShareCardSvg(profile, shareRecord, theme, ratio, {
+  function generateShareCard(recordOverride?: MatchRecord) {
+    const targetRecord = recordOverride ?? shareRecord;
+    if (recordOverride) {
+      setSelectedShareMatchId(recordOverride.id);
+    }
+    const card = createShareCardSvg(profile, targetRecord, theme, ratio, {
       showStats,
       showSets,
       showCourt,
@@ -3057,7 +3875,40 @@ function HighlightsScreen({
     });
     setShareCard(card);
     onAction("Share card generated");
-    onAwardXp(`share-card:${shareRecord.id}`, createEngagementReward("shareCard", 30, "Created match card"));
+    onAwardXp(`share-card:${targetRecord.id}`, createEngagementReward("shareCard", 30, "Created match card"));
+  }
+
+  function startEditRecord(record: MatchRecord) {
+    setEditingRecordId(record.id);
+    setExpandedRecordId(record.id);
+    const winnerSide: "0" | "1" | "none" =
+      record.winner === record.players[0] ? "0" : record.winner === record.players[1] ? "1" : "none";
+    setEditDraft({
+      playerA: record.players[0],
+      playerB: record.players[1],
+      finalScore: record.finalScore,
+      winnerSide,
+      dateIso: record.createdAt.slice(0, 10)
+    });
+  }
+
+  async function saveEditRecord(record: MatchRecord) {
+    if (!editDraft) return;
+    const pA = editDraft.playerA.trim() || record.players[0];
+    const pB = editDraft.playerB.trim() || record.players[1];
+    const winner =
+      editDraft.winnerSide === "0" ? pA : editDraft.winnerSide === "1" ? pB : "";
+    const parsedDate = editDraft.dateIso ? new Date(`${editDraft.dateIso}T12:00:00`) : undefined;
+    const createdAt =
+      parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : record.createdAt;
+    await onEditMatch(record.id, {
+      players: [pA, pB],
+      finalScore: editDraft.finalScore.trim() || record.finalScore,
+      createdAt,
+      winner
+    });
+    setEditingRecordId(null);
+    setEditDraft(null);
   }
 
   async function shareGeneratedCard() {
@@ -3101,28 +3952,87 @@ function HighlightsScreen({
       </header>
 
       <div className="highlights-main-content">
+        {hasActiveLiveMatch && onResumeMatch && (
+          <article className="resume-live-banner" role="region" aria-label="Match in progress">
+            <div className="resume-live-copy">
+              <p className="eyebrow"><span className="status-dot" /> Match in progress</p>
+              <strong>{liveMatchSummary || "Match in progress"}</strong>
+            </div>
+            <div className="resume-live-actions">
+              <button type="button" className="hero-action compact" onClick={onResumeMatch}>
+                <Play size={16} /> Resume Match
+              </button>
+            </div>
+          </article>
+        )}
+
         <div className="tabs highlights-tabs">
           <button className={displayMode === "cards" ? "active" : ""} onClick={() => { setDisplayMode("cards"); onFilter("All"); setShareCard(""); }}>
             Match Cards
+          </button>
+          <button className={displayMode === "career" ? "active" : ""} onClick={() => { setDisplayMode("career"); setShareCard(""); }}>
+            Career & H2H
           </button>
           <button className={displayMode === "clips" ? "active" : ""} onClick={() => { setDisplayMode("clips"); onFilter("All"); setShareCard(""); }}>
             Replay Clips {clips.length > 0 && <span className="badge">{clips.length}</span>}
           </button>
         </div>
 
+        {displayMode === "career" && (
+          <CareerAnalyticsPanel
+            matchRecords={matchRecords}
+            onStartRematch={onStartRematch}
+          />
+        )}
+
         {displayMode === "cards" && !shareCard && (
           <article className="feature-card match-card-hero">
             <div className="match-card-hero-copy">
               <p className="eyebrow">Share your match</p>
               <h2>Create a match card.</h2>
-              <p>{shareRecord.finalScore === "In progress" ? "Score a match first, or generate a draft from the current board." : shareRecord.finalScore}</p>
+              <p>
+                {matchRecords.length > 0 || shareRecord.finalScore !== "In progress"
+                  ? `${shareRecord.players[0]} vs ${shareRecord.players[1]} · ${shareRecord.finalScore}`
+                  : "Score and save a match first, or preview a draft from the current board."}
+              </p>
             </div>
+            {matchRecords.length > 0 && (
+              <label className="share-match-picker-label">
+                <span>Match to feature</span>
+                <select
+                  aria-label="Select saved match for share card"
+                  value={selectedShareMatchId}
+                  onChange={(e) => setSelectedShareMatchId(e.target.value)}
+                >
+                  {matchRecords.map((rec) => (
+                    <option key={rec.id} value={rec.id}>
+                      {rec.players[0]} vs {rec.players[1]} · {rec.finalScore} ({formatMatchDate(rec.createdAt)})
+                    </option>
+                  ))}
+                  {hasActiveLiveMatch && (
+                    <option value="__draft__">
+                      Live board: {currentMatch.players[0]} vs {currentMatch.players[1]}
+                    </option>
+                  )}
+                </select>
+              </label>
+            )}
             <div className="share-preview match-card-hero-preview">
-              <Portrait className={profile.portrait} initials={profile.avatar} photoDataUrl={profile.photoDataUrl} />
+              <div className="share-preview-side">
+                <Portrait
+                  className={profile.portrait}
+                  initials={getInitials(shareRecord.players[0])}
+                  photoDataUrl={shareRecord.players[0] === profile.name ? profile.photoDataUrl : undefined}
+                />
+                <strong>{shareRecord.players[0]}</strong>
+              </div>
               <span>vs</span>
-              <Portrait className={opponent.portrait} initials={getInitials(shareRecord.players[1])} />
+              <div className="share-preview-side">
+                <Portrait className={opponent.portrait} initials={getInitials(shareRecord.players[1])} />
+                <strong>{shareRecord.players[1]}</strong>
+              </div>
             </div>
-            <button className="match-card-hero-button" onClick={generateShareCard}>Generate Share Card <ArrowRight size={17} /></button>
+            <button className="match-card-hero-button" onClick={() => generateShareCard()}>Generate Share Card <ArrowRight size={17} /></button>
           </article>
         )}
 
@@ -3132,6 +4042,28 @@ function HighlightsScreen({
               <h2>Customize share card</h2>
               <button className="text-button" onClick={() => setShareCard("")}>Close</button>
             </div>
+
+            {matchRecords.length > 0 && (
+              <label className="share-match-picker-label">
+                <span>Match to feature</span>
+                <select
+                  aria-label="Select saved match for share card"
+                  value={selectedShareMatchId}
+                  onChange={(e) => setSelectedShareMatchId(e.target.value)}
+                >
+                  {matchRecords.map((rec) => (
+                    <option key={rec.id} value={rec.id}>
+                      {rec.players[0]} vs {rec.players[1]} · {rec.finalScore} ({formatMatchDate(rec.createdAt)})
+                    </option>
+                  ))}
+                  {hasActiveLiveMatch && (
+                    <option value="__draft__">
+                      Live board: {currentMatch.players[0]} vs {currentMatch.players[1]}
+                    </option>
+                  )}
+                </select>
+              </label>
+            )}
 
             <div className="share-card-customizer">
               <div className="customizer-group">
@@ -3203,10 +4135,12 @@ function HighlightsScreen({
           </article>
         )}
 
-        <div className="section-row">
-          <h2>{displayMode === "cards" ? "Saved Matches" : "Points Replays"}</h2>
-          <button className="text-button" onClick={() => onAction(displayMode === "cards" ? matchRecordsStatus : `${clips.length} highlight clips saved`)}>Status</button>
-        </div>
+        {displayMode !== "career" && (
+          <>
+            <div className="section-row">
+              <h2>{displayMode === "cards" ? "Saved Matches" : "Points Replays"}</h2>
+              <button className="text-button" onClick={() => onAction(displayMode === "cards" ? matchRecordsStatus : `${clips.length} highlight clips saved`)}>Status</button>
+            </div>
 
         <div className="filter-row">
           {matchFilterOptions.map((filter) => (
@@ -3220,29 +4154,156 @@ function HighlightsScreen({
           <div className="highlight-grid">
             {filteredRecords.map((record) => {
               const isExpanded = expandedRecordId === record.id;
+              const isEditingThis = editingRecordId === record.id && editDraft !== null;
+              const isDeletingThis = deletingRecordId === record.id;
+              const isCompleted =
+                record.status === "completed" ||
+                Boolean(record.winner) ||
+                (record.finalScore !== "In progress" && record.finalScore !== "");
+              const displayScore =
+                record.finalScore === "In progress" ? "0-0 · Completed" : record.finalScore;
+
               return (
                 <article className="highlight-card real-match-card" key={record.id}>
                   <div className="match-card-header-tap" onClick={() => setExpandedRecordId(isExpanded ? null : record.id)}>
-                    <div className="thumb lime">
-                      <span><Trophy size={16} /> {record.durationLabel}</span>
-                      <b>{record.winner ? "Saved" : "Open"}</b>
+                    <div className="thumb lime compact-match-thumb">
+                      <span><Trophy size={15} /> {record.durationLabel}</span>
+                      <b>{isCompleted ? "Completed" : "Saved"}</b>
                     </div>
                     <div className="match-card-core-info">
                       <h3>{record.players[0]} vs {record.players[1]}</h3>
-                      <p>{record.finalScore} · {formatMatchDate(record.createdAt)}</p>
-                      <span className="expand-hint">{isExpanded ? "Hide details ▲" : "Tap to expand ▼"}</span>
+                      <p>
+                        {displayScore}
+                        {record.winner ? ` · ${record.winner} won` : ""} · {formatMatchDate(record.createdAt)}
+                      </p>
+                      <span className="expand-hint">{isExpanded ? "Hide details ▲" : "Details, edit or share ▼"}</span>
                     </div>
                   </div>
 
                   {isExpanded && (
                     <div className="match-card-expansion">
-                      <SetTable playerNames={record.players} profile={profile} sets={record.sets} full title="Set scores" />
-                      <MomentumChart history={record.scoringState.history} finalState={record.scoringState} />
-                      <div className="expansion-actions">
-                        <button className="hero-action compact" onClick={() => { setShareRecord(record); generateShareCard(); }}>
-                          <Share2 size={16} /> Customize Poster
-                        </button>
-                      </div>
+                      {isEditingThis && editDraft ? (
+                        <form
+                          className="match-edit-form"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void saveEditRecord(record);
+                          }}
+                        >
+                          <h4>Edit saved match</h4>
+                          <div className="match-edit-grid">
+                            <label>
+                              <span>Player 1</span>
+                              <input
+                                aria-label="Edit Player 1 name"
+                                value={editDraft.playerA}
+                                onChange={(e) => setEditDraft({ ...editDraft, playerA: e.target.value })}
+                              />
+                            </label>
+                            <label>
+                              <span>Player 2</span>
+                              <input
+                                aria-label="Edit Player 2 name"
+                                value={editDraft.playerB}
+                                onChange={(e) => setEditDraft({ ...editDraft, playerB: e.target.value })}
+                              />
+                            </label>
+                            <label>
+                              <span>Score</span>
+                              <input
+                                aria-label="Edit match score"
+                                value={editDraft.finalScore}
+                                onChange={(e) => setEditDraft({ ...editDraft, finalScore: e.target.value })}
+                              />
+                            </label>
+                            <label>
+                              <span>Date</span>
+                              <input
+                                aria-label="Edit match date"
+                                type="date"
+                                value={editDraft.dateIso}
+                                onChange={(e) => setEditDraft({ ...editDraft, dateIso: e.target.value })}
+                              />
+                            </label>
+                            <label className="full-col">
+                              <span>Winner</span>
+                              <select
+                                aria-label="Edit match winner"
+                                value={editDraft.winnerSide}
+                                onChange={(e) =>
+                                  setEditDraft({
+                                    ...editDraft,
+                                    winnerSide: e.target.value as "0" | "1" | "none"
+                                  })
+                                }
+                              >
+                                <option value="0">{editDraft.playerA.trim() || record.players[0]}</option>
+                                <option value="1">{editDraft.playerB.trim() || record.players[1]}</option>
+                                <option value="none">No winner / Draw</option>
+                              </select>
+                            </label>
+                          </div>
+                          <div className="match-edit-actions">
+                            <button type="submit" className="hero-action compact">
+                              <Check size={16} /> Save Changes
+                            </button>
+                            <button
+                              type="button"
+                              className="ghost-button"
+                              onClick={() => {
+                                setEditingRecordId(null);
+                                setEditDraft(null);
+                              }}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <>
+                          <SetTable playerNames={record.players} profile={profile} sets={record.sets} full title="Set scores" />
+                          {record.scoringState.history.length >= 2 && (
+                            <MomentumChart history={record.scoringState.history} finalState={record.scoringState} />
+                          )}
+                        </>
+                      )}
+
+                      {isDeletingThis ? (
+                        <div className="match-delete-confirm" role="alertdialog" aria-label="Confirm delete match">
+                          <p>Delete <strong>{record.players[0]} vs {record.players[1]}</strong> permanently?</p>
+                          <div className="match-edit-actions">
+                            <button
+                              type="button"
+                              className="hero-action compact danger-cta"
+                              onClick={() => {
+                                setDeletingRecordId(null);
+                                void onDeleteMatch(record.id);
+                              }}
+                            >
+                              <Trash2 size={15} /> Confirm Delete
+                            </button>
+                            <button type="button" className="ghost-button" onClick={() => setDeletingRecordId(null)}>
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="expansion-actions">
+                          <button className="hero-action compact" onClick={() => generateShareCard(record)}>
+                            <Share2 size={16} /> Customize Poster
+                          </button>
+                          <button type="button" className="ghost-button" onClick={() => startEditRecord(record)}>
+                            <Edit3 size={15} /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="ghost-button danger-text"
+                            onClick={() => setDeletingRecordId(record.id)}
+                          >
+                            <Trash2 size={15} /> Delete
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </article>
@@ -3296,6 +4357,8 @@ function HighlightsScreen({
             </div>
           </div>
         )}
+          </>
+        )}
       </div>
 
       {selectedClip && (
@@ -3312,18 +4375,22 @@ function HighlightsScreen({
 function SocialScreen({
   activeTab,
   appUser,
+  highlightedOpenMatchId,
   profile,
   onAction,
   onAwardXp,
+  onClearHighlight,
   onStartChallenge,
   onSocialChanged,
   onTab
 }: {
   activeTab: string;
   appUser?: AppUser;
+  highlightedOpenMatchId?: string;
   profile: UserProfile;
   onAction: (message: string) => void;
   onAwardXp: (id: string, reward: EngagementReward) => Promise<boolean>;
+  onClearHighlight?: () => void;
   onStartChallenge: (playerName: string, playerId?: string) => void;
   onSocialChanged: () => void;
   onTab: (tab: string) => void;
@@ -3349,13 +4416,60 @@ function SocialScreen({
   const [radiusKm, setRadiusKm] = usePersistentState("acetrack:gps-radius-km", 15);
   const [courtOrigin, setCourtOrigin] = useState<GpsPoint | undefined>();
   const [tennisCourts, setTennisCourts] = useState<TennisCourt[]>([]);
-  const [courtStatus, setCourtStatus] = useState("Use GPS to find real tennis courts nearby.");
+  const [courtStatus, setCourtStatus] = useState("Use GPS or type a city to find real tennis courts & clubs.");
   const [isLoadingCourts, setIsLoadingCourts] = useState(false);
+  const [courtCityQuery, setCourtCityQuery] = useState(() => profile.location || "");
+  const [courtKind, setCourtKind] = useState<CourtKind>("all");
+  const [topRatedOnly, setTopRatedOnly] = useState(false);
+  const [courtVotes, setCourtVotes] = useState<Record<string, CourtVoteRecord>>(() => loadCourtVotes());
+  const [courtCheckIns, setCourtCheckIns] = useState<Record<string, CourtCheckIn[]>>(() => loadCourtCheckIns());
+  const [openMatches, setOpenMatches] = useState<OpenMatch[]>([]);
+  const [flexLadders, setFlexLadders] = useState<FlexLadder[]>([]);
+  const [openMatchPrefill, setOpenMatchPrefill] = useState<OpenMatchPrefill | undefined>();
+  const [locationContext, setLocationContext] = useState<LocationContext | undefined>();
+  const [courtDirections, setCourtDirections] = useState<Record<string, CourtDirections>>({});
+  const [loadingDirectionsId, setLoadingDirectionsId] = useState<string | undefined>();
   const directorySyncPromiseRef = useRef<Promise<void> | undefined>(undefined);
   const directorySyncStartedRef = useRef(false);
   const lastCourtLookupRef = useRef("");
   const currentUserId = appUser?.id;
   const canSyncDirectory = appUser?.email?.toLowerCase() === ADMIN_EMAIL;
+
+  useEffect(() => {
+    let active = true;
+    const unsubs: Array<() => void> = [];
+    Promise.all([
+      subscribeToOpenMatches((items) => {
+        if (active) setOpenMatches(items);
+      }),
+      subscribeToCourtVotes(currentUserId, (cloudVotes) => {
+        if (active && Object.keys(cloudVotes).length > 0) {
+          setCourtVotes((local) => ({ ...local, ...cloudVotes }));
+        }
+      }),
+      subscribeToCourtCheckIns((grouped) => {
+        if (active) setCourtCheckIns(grouped);
+      }),
+      subscribeToFlexLadders((items) => {
+        if (active) setFlexLadders(items);
+      })
+    ])
+      .then((fns) => {
+        if (!active) {
+          fns.forEach((fn) => fn());
+          return;
+        }
+        unsubs.push(...fns);
+      })
+      .catch(() => {
+        listOpenMatches().then((items) => active && setOpenMatches(items)).catch(() => undefined);
+      });
+
+    return () => {
+      active = false;
+      unsubs.forEach((fn) => fn());
+    };
+  }, [currentUserId]);
 
   useEffect(() => {
     setNearbyList((current) => rankNearbyPlayers(current));
@@ -3608,23 +4722,241 @@ function SocialScreen({
     }
   }
 
-  async function refreshTennisCourts(origin: GpsPoint, force: boolean) {
+  async function refreshTennisCourts(
+    origin: GpsPoint,
+    force: boolean,
+    kind: CourtKind = courtKind,
+    cityOverride?: string
+  ) {
     const lookupRadiusKm = getCourtLookupRadiusKm(radiusKm);
-    const lookupKey = `${origin.latitude.toFixed(4)},${origin.longitude.toFixed(4)},${lookupRadiusKm}`;
+    const lookupKey = `${origin.latitude.toFixed(4)},${origin.longitude.toFixed(4)},${lookupRadiusKm},${kind},${cityOverride || ""}`;
     if (!force && lastCourtLookupRef.current === lookupKey) return;
 
     lastCourtLookupRef.current = lookupKey;
     setIsLoadingCourts(true);
-    setCourtStatus(`Searching real tennis courts within ${lookupRadiusKm} km...`);
+    setCourtStatus(`Searching ${kind === "all" ? "indoor & outdoor courts" : kind} within ${lookupRadiusKm} km...`);
 
     try {
-      const courts = await fetchNearbyTennisCourts(origin, lookupRadiusKm);
-      setTennisCourts(courts);
-      setCourtStatus(courts.length ? `${courts.length} tennis court${courts.length === 1 ? "" : "s"} found within ${lookupRadiusKm} km` : `No tennis courts found within ${lookupRadiusKm} km`);
+      const [result, context] = await Promise.all([
+        discoverTennisCourts({
+          origin,
+          radiusKm: lookupRadiusKm,
+          kind,
+          city: cityOverride
+        }),
+        discoverLocationContext(origin).catch(() => undefined)
+      ]);
+      if (context) {
+        setLocationContext(context);
+        if (context.area?.label && !courtCityQuery.trim()) {
+          setCourtCityQuery(context.area.city || context.area.label);
+        }
+      }
+      setTennisCourts(result.courts);
+      const label = kind === "clubs" ? "tennis club" : kind === "indoor" ? "indoor court" : kind === "outdoor" ? "outdoor court" : "tennis court";
+      setCourtStatus(
+        result.courts.length
+          ? `${result.courts.length} ${label}${result.courts.length === 1 ? "" : "s"} found${context?.area?.label ? ` near ${context.area.label}` : ` within ${lookupRadiusKm} km`}`
+          : `No ${label}s found within ${lookupRadiusKm} km`
+      );
     } catch (error) {
-      setCourtStatus(error instanceof Error ? error.message : "Could not load tennis courts from OpenStreetMap");
+      setCourtStatus(error instanceof Error ? error.message : "Could not load tennis courts");
     } finally {
       setIsLoadingCourts(false);
+    }
+  }
+
+  async function searchCourtsByCity(city: string, kind: CourtKind = courtKind) {
+    const trimmed = city.trim();
+    if (!trimmed) {
+      await refreshTennisCourtsFromGps();
+      return;
+    }
+
+    setIsLoadingCourts(true);
+    setCourtStatus(`Searching ${kind === "clubs" ? "tennis clubs" : kind === "indoor" ? "indoor courts" : kind === "outdoor" ? "outdoor courts" : "indoor & outdoor courts"} in ${trimmed}...`);
+    try {
+      const result = await discoverTennisCourts({
+        city: trimmed,
+        radiusKm: getCourtLookupRadiusKm(radiusKm),
+        kind
+      });
+      if (result.origin) {
+        setCourtOrigin(result.origin);
+        const context = await discoverLocationContext(result.origin).catch(() => undefined);
+        if (context) setLocationContext(context);
+      }
+      setTennisCourts(result.courts);
+      const label = kind === "clubs" ? "tennis club" : kind === "indoor" ? "indoor court" : kind === "outdoor" ? "outdoor court" : "tennis court";
+      setCourtStatus(
+        result.courts.length
+          ? `${result.courts.length} ${label}${result.courts.length === 1 ? "" : "s"} found in ${trimmed}`
+          : `No ${label}s found in ${trimmed}`
+      );
+    } catch (error) {
+      setCourtStatus(error instanceof Error ? error.message : "Could not search courts");
+    } finally {
+      setIsLoadingCourts(false);
+    }
+  }
+
+  async function handleCourtKindChange(nextKind: CourtKind) {
+    setCourtKind(nextKind);
+    if (courtCityQuery.trim()) {
+      await searchCourtsByCity(courtCityQuery, nextKind);
+    } else if (courtOrigin) {
+      await refreshTennisCourts(courtOrigin, true, nextKind);
+    }
+  }
+
+  function handleCourtVote(courtId: string, vote: "like" | "dislike") {
+    setCourtVotes((current) => {
+      const next = applyCourtVote(current, courtId, vote);
+      syncCourtVoteToCloud(courtId, currentUserId || "guest", next[courtId]?.userVote).catch(() => undefined);
+      return next;
+    });
+    onAction(vote === "like" ? "Marked court as liked" : "Marked court as disliked");
+  }
+
+  function handleCourtCheckIn(court: TennisCourt, status: CourtConditionStatus) {
+    const next = postCourtCheckIn({
+      courtId: court.id,
+      courtName: court.name,
+      userId: currentUserId || "guest",
+      userName: profile.name,
+      status
+    });
+    setCourtCheckIns(next);
+    const label = COURT_CONDITION_OPTIONS.find((opt) => opt.status === status)?.label || status;
+    onAction(`Checked in at ${court.name}: ${label}`);
+  }
+
+  function handleHostHitFromCourt(court: TennisCourt) {
+    setOpenMatchPrefill({
+      courtName: court.name,
+      city: locationContext?.area?.city || courtCityQuery.trim() || profile.location || "Nearby",
+      environment: court.environment || "outdoor"
+    });
+    onTab("Hits");
+    onAction(`Hosting hit at ${court.name}`);
+  }
+
+  async function handleCreateOpenMatch(input: {
+    courtName: string;
+    city: string;
+    environment: "indoor" | "outdoor" | "both";
+    dateTimeLabel: string;
+    format: OpenMatchFormat;
+    skillRange: string;
+    spotsTotal: number;
+    note?: string;
+  }) {
+    const created = await createOpenMatch({
+      ...input,
+      hostUserId: currentUserId || "guest",
+      hostName: profile.name,
+      hostAvatar: profile.avatar,
+      hostPortrait: profile.portrait,
+      hostSkillLevel: profile.skillLevel
+    });
+    setOpenMatches((current) => [created, ...current.filter((m) => m.id !== created.id)]);
+    onAction(`Open match posted at ${created.courtName}`);
+  }
+
+  async function handleToggleJoinOpenMatch(match: OpenMatch) {
+    const updated = await toggleJoinOpenMatch(match, {
+      userId: currentUserId || "guest",
+      name: profile.name,
+      avatar: profile.avatar,
+      skillLevel: profile.skillLevel
+    });
+    setOpenMatches((current) => current.map((m) => (m.id === updated.id ? updated : m)));
+    const joined = updated.participants.some((p) => p.userId === (currentUserId || "guest"));
+    onAction(joined ? `Joined ${match.courtName} hit!` : `Left ${match.courtName} hit`);
+  }
+
+  async function handleDeleteOpenMatch(matchId: string) {
+    await deleteOpenMatch(matchId);
+    setOpenMatches((current) => current.filter((m) => m.id !== matchId));
+    onAction("Open match canceled");
+  }
+
+  async function handleShareOpenMatch(match: OpenMatch) {
+    const url = `${getPublicAppOrigin()}/social?join=${encodeURIComponent(match.id)}`;
+    const text = `${match.hostName} is hosting ${match.format} (${match.skillRange}) at ${match.courtName} (${match.dateTimeLabel})! Claim a spot on AceTrack: ${url}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: `Play tennis at ${match.courtName}`, text, url });
+        onAction("Open match invite shared");
+        return;
+      }
+      await navigator.clipboard.writeText(text);
+      onAction("Open match invite copied — share with friends!");
+    } catch {
+      onAction("Open match invite ready");
+    }
+  }
+
+  async function handleCreateFlexLadder(city: string, skillBand: string) {
+    const created = await createFlexLadder({
+      city,
+      skillBand,
+      creator: {
+        userId: currentUserId || "guest",
+        name: profile.name,
+        avatar: profile.avatar,
+        skillLevel: profile.skillLevel
+      }
+    });
+    setFlexLadders((current) => [created, ...current.filter((l) => l.id !== created.id)]);
+    onAction(`Created ${created.title}`);
+  }
+
+  async function handleToggleJoinFlexLadder(ladder: FlexLadder) {
+    const updated = await toggleJoinFlexLadder(ladder, {
+      userId: currentUserId || "guest",
+      name: profile.name,
+      avatar: profile.avatar,
+      skillLevel: profile.skillLevel
+    });
+    setFlexLadders((current) => current.map((l) => (l.id === updated.id ? updated : l)));
+    const joined = updated.members.some((m) => m.userId === (currentUserId || "guest"));
+    onAction(joined ? `Joined ${ladder.title}` : `Left ${ladder.title}`);
+  }
+
+  async function shareOrInviteCourt(court: TennisCourt, mode: "invite" | "share") {
+    const envLabel = court.environment === "indoor" ? "Indoor" : court.environment === "both" ? "Indoor & Outdoor" : "Outdoor";
+    const ratingLabel = typeof court.rating === "number" ? ` · ★ ${court.rating.toFixed(1)}` : "";
+    const text =
+      mode === "invite"
+        ? `${profile.name} invited you to play tennis at ${court.name} (${envLabel}${ratingLabel})! Join on AceTrack: ${inviteLink}`
+        : `Checking out ${court.name} (${envLabel}${ratingLabel})${court.address ? ` — ${court.address}` : ""} on AceTrack: ${getMapsUrl(court)}`;
+
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: mode === "invite" ? `Play tennis at ${court.name}` : court.name,
+          text,
+          url: mode === "invite" ? inviteLink : getMapsUrl(court)
+        });
+        onAction(mode === "invite" ? `Play invite shared for ${court.name}` : `Shared ${court.name}`);
+        return;
+      }
+      await navigator.clipboard.writeText(text);
+      onAction(mode === "invite" ? `Play invite copied — send to friends!` : `Court link copied to share!`);
+    } catch {
+      onAction(mode === "invite" ? "Invite ready to share" : "Court link ready");
+    }
+  }
+
+  async function loadDirectionsForCourt(court: TennisCourt) {
+    if (!courtOrigin || loadingDirectionsId === court.id) return;
+    setLoadingDirectionsId(court.id);
+    try {
+      const dirs = await discoverCourtDirections(courtOrigin, { lat: court.lat, lng: court.lng });
+      setCourtDirections((current) => ({ ...current, [court.id]: dirs }));
+    } finally {
+      setLoadingDirectionsId(undefined);
     }
   }
 
@@ -3901,9 +5233,11 @@ function SocialScreen({
         <h1>Play together. Get better.</h1>
       </header>
       <div className="tabs">
-        {["Nearby", "Friends", "Requests"].map((tab) => (
+        {["Nearby", "Hits", "Friends", "Requests"].map((tab) => (
           <button className={tab === activeTab ? "active" : ""} onClick={() => onTab(tab)} key={tab}>
-            {tab}{tab === "Requests" && requestCount > 0 && <span className="badge">{requestCount}</span>}
+            {tab}
+            {tab === "Hits" && openMatches.length > 0 && <span className="badge">{openMatches.length}</span>}
+            {tab === "Requests" && requestCount > 0 && <span className="badge">{requestCount}</span>}
           </button>
         ))}
       </div>
@@ -3914,15 +5248,15 @@ function SocialScreen({
           searchFriendByName();
         }}>
           <div>
-            <p className="eyebrow">Find friend</p>
-            <h2>Search by name.</h2>
-            <p>Find real AceTrack profiles, then add or challenge them.</p>
+            <p className="eyebrow">Find players</p>
+            <h2>Search by name or city.</h2>
+            <p>Find real AceTrack profiles by name or city, then add or challenge them.</p>
           </div>
           <div className="friend-search-controls">
             <input
-              aria-label="Search friend by name"
+              aria-label="Search friend by name or city"
               onChange={(event) => setFriendSearchQuery(event.target.value)}
-              placeholder="Type a friend name"
+              placeholder="Type a player name or city"
               value={friendSearchQuery}
             />
             <button className="hero-action compact" disabled={isSearchingFriends} type="submit">
@@ -3947,7 +5281,10 @@ function SocialScreen({
                 <article className="friend-search-result" key={player.id}>
                   <Portrait className={player.portrait} initials={player.avatar} />
                   <div>
-                    <h3>{player.name}</h3>
+                    <h3>
+                      {player.name}
+                      {player.skillLevel && <span className="ntrp-chip">NTRP {player.skillLevel}</span>}
+                    </h3>
                     <p>{player.rating}{player.location ? ` · ${player.location}` : ""}</p>
                   </div>
                   <div className="request-actions">
@@ -3978,85 +5315,134 @@ function SocialScreen({
         )}
       </article>
 
-      {activeTab === "Nearby" && (
-        <>
-          <article className="distance-control-card">
-            <div className="section-row">
-              <div>
-                <p className="eyebrow">Distance</p>
-                <strong>Within {radiusKm} km</strong>
-              </div>
-              <label>
-                <input min="1" max="250" value={radiusKm} type="number" onChange={(event) => updateRadius(Number(event.target.value))} />
-                <span>km</span>
-              </label>
-            </div>
-            <input aria-label="Nearby search distance" min="1" max="250" type="range" value={radiusKm} onChange={(event) => updateRadius(Number(event.target.value))} />
-            <p>{nearbyList.length ? `${visibleNearbyPlayers.length} of ${nearbyList.length} real GPS players inside this radius.` : "Only real GPS-enabled AceTrack users will appear here."}</p>
-          </article>
-          <article className="gps-card">
-            <div>
-              <p className="eyebrow">Live GPS</p>
-              <strong>{nearbyStatus}</strong>
-              <span>{gpsAlwaysOn ? "GPS stays on while AceTrack is open." : "Tap once to authorize GPS. Browser permission is remembered."}</span>
-            </div>
-            <button className="hero-action compact" disabled={isLocating} onClick={refreshNearbyFromGps}>
-              <MapPin size={18} /> {isLocating ? "Finding..." : gpsAlwaysOn ? "Update GPS" : "Use GPS"}
-            </button>
-            <button className="ghost-button gps-toggle" onClick={() => setGpsAlwaysOn((enabled) => !enabled)}>
-              {gpsAlwaysOn ? "Turn GPS off" : "Keep GPS on"}
-            </button>
-          </article>
-          <TennisCourtMapCard
-            courts={tennisCourts}
-            isLoading={isLoadingCourts}
-            origin={courtOrigin}
-            radiusKm={getCourtLookupRadiusKm(radiusKm)}
-            status={courtStatus}
-            onRefresh={refreshTennisCourtsFromGps}
+      {activeTab === "Hits" && (
+        <div className="hits-tab-stack">
+          <OpenMatchesBoard
+            currentUserId={currentUserId || "guest"}
+            highlightedMatchId={highlightedOpenMatchId}
+            matches={openMatches}
+            prefill={openMatchPrefill}
+            profile={profile}
+            onCalendarExport={(m) => onAction(`Calendar invite downloaded for ${m.courtName}`)}
+            onClearHighlight={onClearHighlight}
+            onClearPrefill={() => setOpenMatchPrefill(undefined)}
+            onCreateMatch={handleCreateOpenMatch}
+            onDeleteMatch={handleDeleteOpenMatch}
+            onShareMatch={handleShareOpenMatch}
+            onToggleJoin={handleToggleJoinOpenMatch}
           />
-          <p className="list-label">Nearby players</p>
-          <div className="player-list">
-            {visibleNearbyPlayers.map((player) => {
-              const friendshipStatus = getNearbyFriendshipStatus(friends, friendRequests, sentFriendRequests, player.id, currentUserId);
-              return (
-                <article className={player.isLive ? "player-row live-player" : "player-row"} key={player.id}>
-                  <div className="player-card-head">
-                    <strong className={player.rank <= 3 ? "rank active" : "rank"}>{player.rank}</strong>
-                    <Portrait className={player.portrait} initials={player.avatar} />
-                    <div className="player-card-copy">
-                      <h3>{player.name}{player.isLive && <span className="live-chip">GPS</span>}</h3>
-                      <p>Ace level <b>{player.level}</b>{player.rating && <span>{player.rating}</span>}</p>
-                      <p><MapPin size={13} /> {player.distance} away</p>
-                    </div>
-                  </div>
-                  <div className="player-card-stats">
-                    <span className="streak"><Flame size={16} /> {player.streak} day streak</span>
-                    <div className="points"><strong>{player.points.toLocaleString()}</strong><span>PTS</span></div>
-                  </div>
-                  <div className="player-actions">
-                    <button
-                      disabled={friendshipStatus.kind === "friend" || friendshipStatus.kind === "sent"}
-                      onClick={() => friendshipStatus.kind === "incoming" && friendshipStatus.request ? acceptRequest(friendshipStatus.request) : addFriend(player)}
-                    >
-                      {friendshipStatus.label}
-                    </button>
-                    <button onClick={() => challengePlayer(player, player.id)}>Challenge</button>
-                  </div>
-                </article>
-              );
-            })}
-            {!visibleNearbyPlayers.length && (
-              <EmptyState
-                icon={MapPin}
-                message={nearbyList.length ? `${nearbyList.length} real player${nearbyList.length === 1 ? " is" : "s are"} outside this radius. Increase the km range to see them.` : gpsAlwaysOn ? "Nobody in your area yet. Ask your friend to open AceTrack and enable GPS too." : "Enable GPS to publish your location and load nearby real players."}
-                title={`No players inside ${radiusKm} km yet`}
-                actionLabel={gpsAlwaysOn ? "Update GPS" : "Use GPS"}
-                onAction={refreshNearbyFromGps}
-              />
-            )}
+          <FlexLadderSection
+            currentUserId={currentUserId || "guest"}
+            ladders={flexLadders}
+            profile={profile}
+            onChallengeMember={onStartChallenge}
+            onCreateLadder={handleCreateFlexLadder}
+            onToggleJoin={handleToggleJoinFlexLadder}
+          />
+        </div>
+      )}
+
+      {activeTab === "Nearby" && (
+        <div className="social-nearby-layout">
+          <div className="social-nearby-main">
+            <TennisCourtMapCard
+              cityQuery={courtCityQuery}
+              courtCheckIns={courtCheckIns}
+              courtDirections={courtDirections}
+              courtKind={courtKind}
+              courtVotes={courtVotes}
+              courts={tennisCourts}
+              isLoading={isLoadingCourts}
+              loadingDirectionsId={loadingDirectionsId}
+              locationContext={locationContext}
+              origin={courtOrigin}
+              radiusKm={getCourtLookupRadiusKm(radiusKm)}
+              status={courtStatus}
+              topRatedOnly={topRatedOnly}
+              onCheckInCourt={handleCourtCheckIn}
+              onCityQueryChange={setCourtCityQuery}
+              onHostHit={handleHostHitFromCourt}
+              onInviteCourt={(court) => shareOrInviteCourt(court, "invite")}
+              onKindChange={handleCourtKindChange}
+              onLoadDirections={loadDirectionsForCourt}
+              onRefresh={refreshTennisCourtsFromGps}
+              onSearchCity={() => searchCourtsByCity(courtCityQuery, courtKind)}
+              onShareCourt={(court) => shareOrInviteCourt(court, "share")}
+              onToggleTopRated={() => setTopRatedOnly((prev) => !prev)}
+              onVoteCourt={handleCourtVote}
+            />
           </div>
-        </>
+          <div className="social-nearby-side">
+            <article className="distance-control-card">
+              <div className="section-row">
+                <div>
+                  <p className="eyebrow">Distance</p>
+                  <strong>Within {radiusKm} km</strong>
+                </div>
+                <label>
+                  <input min="1" max="250" value={radiusKm} type="number" onChange={(event) => updateRadius(Number(event.target.value))} />
+                  <span>km</span>
+                </label>
+              </div>
+              <input aria-label="Nearby search distance" min="1" max="250" type="range" value={radiusKm} onChange={(event) => updateRadius(Number(event.target.value))} />
+              <p>{nearbyList.length ? `${visibleNearbyPlayers.length} of ${nearbyList.length} real GPS players inside this radius.` : "Only real GPS-enabled AceTrack users will appear here."}</p>
+            </article>
+            <article className="gps-card">
+              <div>
+                <p className="eyebrow">Live GPS</p>
+                <strong>{nearbyStatus}</strong>
+                <span>{gpsAlwaysOn ? "GPS stays on while AceTrack is open." : "Tap once to authorize GPS. Browser permission is remembered."}</span>
+              </div>
+              <button className="hero-action compact" disabled={isLocating} onClick={refreshNearbyFromGps}>
+                <MapPin size={18} /> {isLocating ? "Finding..." : gpsAlwaysOn ? "Update GPS" : "Use GPS"}
+              </button>
+              <button className="ghost-button gps-toggle" onClick={() => setGpsAlwaysOn((enabled) => !enabled)}>
+                {gpsAlwaysOn ? "Turn GPS off" : "Keep GPS on"}
+              </button>
+            </article>
+            <p className="list-label">Nearby players</p>
+            <div className="player-list">
+              {visibleNearbyPlayers.map((player) => {
+                const friendshipStatus = getNearbyFriendshipStatus(friends, friendRequests, sentFriendRequests, player.id, currentUserId);
+                return (
+                  <article className={player.isLive ? "player-row live-player" : "player-row"} key={player.id}>
+                    <div className="player-card-head">
+                      <strong className={player.rank <= 3 ? "rank active" : "rank"}>{player.rank}</strong>
+                      <Portrait className={player.portrait} initials={player.avatar} />
+                      <div className="player-card-copy">
+                        <h3>{player.name}{player.isLive && <span className="live-chip">GPS</span>}</h3>
+                        <p>Ace level <b>{player.level}</b>{player.rating && <span>{player.rating}</span>}</p>
+                        <p><MapPin size={13} /> {player.distance} away</p>
+                      </div>
+                    </div>
+                    <div className="player-card-stats">
+                      <span className="streak"><Flame size={16} /> {player.streak} day streak</span>
+                      <div className="points"><strong>{player.points.toLocaleString()}</strong><span>PTS</span></div>
+                    </div>
+                    <div className="player-actions">
+                      <button
+                        disabled={friendshipStatus.kind === "friend" || friendshipStatus.kind === "sent"}
+                        onClick={() => friendshipStatus.kind === "incoming" && friendshipStatus.request ? acceptRequest(friendshipStatus.request) : addFriend(player)}
+                      >
+                        {friendshipStatus.label}
+                      </button>
+                      <button onClick={() => challengePlayer(player, player.id)}>Challenge</button>
+                    </div>
+                  </article>
+                );
+              })}
+              {!visibleNearbyPlayers.length && (
+                <EmptyState
+                  icon={MapPin}
+                  message={nearbyList.length ? `${nearbyList.length} real player${nearbyList.length === 1 ? " is" : "s are"} outside this radius. Increase the km range to see them.` : gpsAlwaysOn ? "Nobody in your area yet. Ask your friend to open AceTrack and enable GPS too." : "Enable GPS to publish your location and load nearby real players."}
+                  title={`No players inside ${radiusKm} km yet`}
+                  actionLabel={gpsAlwaysOn ? "Update GPS" : "Use GPS"}
+                  onAction={refreshNearbyFromGps}
+                />
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {activeTab === "Friends" && (
@@ -4195,11 +5581,17 @@ function SocialScreen({
         <div className="ladder-rank-summary">
           <div><span>Your Rank</span><strong>#{userRank} <small>of {combinedLadderPlayers.length}</small></strong></div>
           <div className="ladder-steps">
-            {["Rising Ace", "Court Challenger", "Match Master", "Local Legend"].map((step, index) => {
+            {[
+              { label: "Rising Ace", rule: "Rank #10+" },
+              { label: "Court Challenger", rule: "Top 9" },
+              { label: "Match Master", rule: "Top 6" },
+              { label: "Local Legend", rule: "Top 3" }
+            ].map((tier, index) => {
               const isActive = userRank <= 3 ? index === 3 : userRank <= 6 ? index === 2 : userRank <= 9 ? index === 1 : index === 0;
               return (
-                <span className={isActive ? "active" : ""} key={step}>
-                  <Trophy size={16} />{step}
+                <span className={isActive ? "active" : ""} key={tier.label} title={`Unlock criteria: ${tier.rule}`}>
+                  <Trophy size={16} />
+                  <span>{tier.label} <small>({tier.rule})</small></span>
                 </span>
               );
             })}
@@ -4229,22 +5621,32 @@ function SocialScreen({
 
 function ProfileScreen({
   accountStatus,
+  canInstall,
   defaultPlan,
   isAdmin,
+  matchRecords,
   profile,
   progression,
   profileSaveStatus,
+  userEmail,
+  userId,
   onAction,
+  onInstallApp,
   onNavigate,
   onSaveProfile
 }: {
   accountStatus: string;
+  canInstall?: boolean;
   defaultPlan: PlanTier;
   isAdmin: boolean;
+  matchRecords: MatchRecord[];
   profile: UserProfile;
   progression: MatchProgression;
   profileSaveStatus: string;
+  userEmail?: string;
+  userId?: string;
   onAction: (message: string) => void;
+  onInstallApp?: () => Promise<boolean>;
   onNavigate: (screen: Screen) => void;
   onSaveProfile: (profile: UserProfile) => Promise<void> | void;
 }) {
@@ -4360,6 +5762,10 @@ function ProfileScreen({
           <p><MapPin size={17} /> {profile.location}</p>
           <div className="profile-badge-row">
             <span className="rating-pill">{profile.rating}</span>
+            <span className="ntrp-chip">
+              {profile.skillLevel ? `NTRP ${profile.skillLevel}` : "Set NTRP Level"}
+            </span>
+            {profile.playStyle && <span className="playstyle-pill">{profile.playStyle}</span>}
             <span className={`plan-pill is-${isAdmin ? "admin" : profile.plan ?? defaultPlan}`}>
               {isAdmin
                 ? "Super Admin"
@@ -4412,6 +5818,34 @@ function ProfileScreen({
             <label>
               <span>Handedness</span>
               <input value={draft.hand} onChange={(event) => updateDraft("hand", event.target.value)} />
+            </label>
+            <label>
+              <span>Skill Level (NTRP)</span>
+              <select
+                value={draft.skillLevel || ""}
+                onChange={(event) => setDraft((current) => ({ ...current, skillLevel: event.target.value || undefined }))}
+              >
+                <option value="">Select NTRP level...</option>
+                {NTRP_LEVELS.map((lvl) => (
+                  <option key={lvl.value} value={lvl.value}>
+                    {lvl.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>Play Style</span>
+              <select
+                value={draft.playStyle || ""}
+                onChange={(event) => setDraft((current) => ({ ...current, playStyle: event.target.value || undefined }))}
+              >
+                <option value="">Select play style...</option>
+                {PLAY_STYLES.map((style) => (
+                  <option key={style} value={style}>
+                    {style}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className="profile-goal-field">
               <span>Tennis inspiration</span>
@@ -4480,6 +5914,34 @@ function ProfileScreen({
         <button onClick={() => onNavigate("account")}>Manage</button>
       </article>
 
+      {canInstall && onInstallApp && (
+        <article className="account-card pwa-install-card">
+          <div>
+            <p className="eyebrow">Install App</p>
+            <strong>Add AceTrack to Home Screen</strong>
+            <span>Score matches offline courtside with instant launch.</span>
+          </div>
+          <button
+            className="hero-action compact"
+            type="button"
+            onClick={async () => {
+              const installed = await onInstallApp();
+              if (installed) onAction("AceTrack installed on your device!");
+            }}
+          >
+            Install
+          </button>
+        </article>
+      )}
+
+      <ProUpgradeCard
+        currentPlan={profile.plan ?? defaultPlan}
+        email={userEmail}
+        isAdmin={isAdmin}
+        userId={userId}
+        onAction={onAction}
+      />
+
       <div className="level-row">
         <div><span>Ace Level</span><strong>{profile.level}</strong></div>
         <div>
@@ -4506,6 +5968,8 @@ function ProfileScreen({
         </div>
       </article>
 
+      <ProfileBadgesSection matchRecords={matchRecords} profile={profile} progression={progression} />
+
       <article className="flat-section">
         <div className="section-row">
           <h2>Skills</h2>
@@ -4526,14 +5990,52 @@ function ProfileScreen({
 
       <article className="flat-section">
         <div className="section-row">
-          <h2>Equipment</h2>
+          <h2>Equipment & String Tracker</h2>
           <button className="text-button" onClick={() => setIsEditing(true)}>Edit</button>
         </div>
+        {(() => {
+          const stringHealth = computeStringHealth(matchRecords, profile.equipment);
+          return (
+            <div className={`string-health-card ${stringHealth.status}`}>
+              <div className="string-health-head">
+                <div>
+                  <p className="eyebrow">String Health</p>
+                  <strong>{stringHealth.hoursPlayed} / {stringHealth.targetHours} hrs played</strong>
+                  <span>{stringHealth.label} · {stringHealth.matchesSinceRestring} match{stringHealth.matchesSinceRestring === 1 ? "" : "es"} since restring</span>
+                </div>
+                <button
+                  className="court-mini-btn primary"
+                  type="button"
+                  onClick={async () => {
+                    const nextProfile: UserProfile = {
+                      ...profile,
+                      equipment: {
+                        ...profile.equipment,
+                        stringInstalledAt: new Date().toISOString(),
+                        stringTargetHours: profile.equipment.stringTargetHours || 20
+                      }
+                    };
+                    setDraft(nextProfile);
+                    await onSaveProfile(nextProfile);
+                    onAction("Logged fresh strings · Hours counter reset");
+                  }}
+                >
+                  <RefreshCw size={13} /> Fresh Strings
+                </button>
+              </div>
+              <div className="string-health-track" aria-hidden="true">
+                <span style={{ width: `${stringHealth.percentUsed}%` }} />
+              </div>
+            </div>
+          );
+        })()}
         <div className="equipment-list">
-          {Object.entries(profile.equipment).map(([label, value]) => (
+          {Object.entries(profile.equipment)
+            .filter(([key]) => key !== "stringInstalledAt" && key !== "stringTargetHours")
+            .map(([label, value]) => (
             <button className="equipment-row" key={label} onClick={() => setIsEditing(true)}>
               <span className="equipment-label"><Gauge size={20} /> {formatEquipmentLabel(label)}</span>
-              <span className="equipment-value">{value}<ChevronRight size={17} /></span>
+              <span className="equipment-value">{String(value)}<ChevronRight size={17} /></span>
             </button>
           ))}
         </div>
@@ -4575,14 +6077,277 @@ function ProfileScreen({
   );
 }
 
+function ProfileBadgesSection({
+  matchRecords,
+  profile,
+  progression
+}: {
+  matchRecords: MatchRecord[];
+  profile: UserProfile;
+  progression: MatchProgression;
+}) {
+  const totalMatches = matchRecords.length;
+  const totalAces = matchRecords.reduce((sum, r) => sum + (r.stats?.aces?.[0] || 0), 0);
+  const totalWinners = matchRecords.reduce((sum, r) => sum + (r.stats?.winners?.[0] || 0), 0);
+  const hasHome = Boolean(profile.homeArea);
+  const hasSharedCard = Object.values(profile.engagement?.rewards ?? {}).some(
+    (rw) => rw.type === "shareCard" || rw.type === "sharePost"
+  );
+  const communityCount = (hasHome ? 1 : 0) + (hasSharedCard ? 1 : 0);
+
+  const badges = [
+    {
+      id: "first-match",
+      title: "First Match",
+      criteria: "Complete and save 1 match",
+      current: Math.min(totalMatches, 1),
+      target: 1,
+      unit: "match"
+    },
+    {
+      id: "court-victor",
+      title: "Court Victor",
+      criteria: "Win 3 saved matches",
+      current: Math.min(progression.wins, 3),
+      target: 3,
+      unit: "wins"
+    },
+    {
+      id: "match-master",
+      title: "Match Master",
+      criteria: "Complete and save 10 matches",
+      current: Math.min(totalMatches, 10),
+      target: 10,
+      unit: "matches"
+    },
+    {
+      id: "ace-server",
+      title: "Ace Server",
+      criteria: "Hit 10 career aces in saved matches",
+      current: Math.min(totalAces, 10),
+      target: 10,
+      unit: "aces"
+    },
+    {
+      id: "shotmaker",
+      title: "Shotmaker",
+      criteria: "Hit 15 career winners in saved matches",
+      current: Math.min(totalWinners, 15),
+      target: 15,
+      unit: "winners"
+    },
+    {
+      id: "community-pro",
+      title: "Community Pro",
+      criteria: "Save your home court area & create a share card",
+      current: communityCount,
+      target: 2,
+      unit: "steps"
+    }
+  ];
+
+  const unlockedCount = badges.filter((b) => b.current >= b.target).length;
+
+  return (
+    <article className="flat-section badges-section" aria-label="Badges and milestones">
+      <div className="section-row">
+        <h2>Badges &amp; milestones</h2>
+        <span>{unlockedCount} of {badges.length} unlocked</span>
+      </div>
+      <div className="badges-grid">
+        {badges.map((badge) => {
+          const unlocked = badge.current >= badge.target;
+          const pct = Math.round((badge.current / badge.target) * 100);
+          return (
+            <div className={unlocked ? "badge-tile is-unlocked" : "badge-tile is-locked"} key={badge.id}>
+              <div className="badge-tile-head">
+                <span className="badge-icon-orb">
+                  {unlocked ? <Award size={18} /> : <Lock size={16} />}
+                </span>
+                <span className={unlocked ? "badge-state-pill is-unlocked" : "badge-state-pill"}>
+                  {unlocked ? "Unlocked" : `${badge.current}/${badge.target}`}
+                </span>
+              </div>
+              <strong>{badge.title}</strong>
+              <p>{badge.criteria}</p>
+              <div className="badge-progress-track" aria-label={`${badge.title} progress ${badge.current} of ${badge.target}`}>
+                <span style={{ width: `${pct}%` }} />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </article>
+  );
+}
+
+function EmailActionScreen({
+  mode,
+  oobCode,
+  onDone
+}: {
+  mode: "resetPassword" | "verifyEmail";
+  oobCode: string;
+  onDone: () => void;
+}) {
+  const [phase, setPhase] = useState<"checking" | "ready" | "saving" | "done" | "error">(
+    mode === "verifyEmail" ? "checking" : "checking"
+  );
+  const [targetEmail, setTargetEmail] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    if (mode === "verifyEmail") {
+      void applyEmailVerificationCode(oobCode)
+        .then(() => {
+          if (!cancelled) setPhase("done");
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setErrorMsg(getAuthErrorMessage(err));
+            setPhase("error");
+          }
+        });
+    } else {
+      void verifyResetCode(oobCode)
+        .then((email) => {
+          if (!cancelled) {
+            setTargetEmail(email);
+            setPhase("ready");
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setErrorMsg(getAuthErrorMessage(err));
+            setPhase("error");
+          }
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, oobCode]);
+
+  async function submitNewPassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (newPassword.length < 6) {
+      setErrorMsg("Choose a password with at least 6 characters.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setErrorMsg("Passwords do not match.");
+      return;
+    }
+    setPhase("saving");
+    setErrorMsg("");
+    try {
+      await completePasswordReset(oobCode, newPassword);
+      setPhase("done");
+    } catch (err) {
+      setErrorMsg(getAuthErrorMessage(err));
+      setPhase("ready");
+    }
+  }
+
+  return (
+    <section className="screen content account-screen entry-screen">
+      <header className="simple-header">
+        <AceTrackWordmark />
+        <p className="eyebrow">{mode === "verifyEmail" ? "Email Confirmation" : "Password Recovery"}</p>
+        <h1>
+          {mode === "verifyEmail"
+            ? phase === "done"
+              ? "Email confirmed."
+              : "Confirming your email…"
+            : phase === "done"
+              ? "Password updated."
+              : "Choose a new password."}
+        </h1>
+        <p>
+          {mode === "verifyEmail"
+            ? "Your AceTrack account recovery and match sync are verified."
+            : phase === "error"
+              ? "Request a fresh password reset link from the Sign In screen."
+              : targetEmail
+                ? `Setting a new password for ${targetEmail}.`
+                : "Validating your secure AceTrack reset link…"}
+        </p>
+      </header>
+
+      <div className="login-card">
+        {phase === "checking" && <p className="save-status">Verifying secure link…</p>}
+        {phase === "error" && (
+          <>
+            <p className="auth-warning-banner" role="alert">
+              <AlertTriangle size={16} /> {errorMsg || "This link has expired or was already used."}
+            </p>
+            <button type="button" className="hero-action compact" onClick={onDone}>
+              Return to AceTrack
+            </button>
+          </>
+        )}
+        {mode === "resetPassword" && (phase === "ready" || phase === "saving") && (
+          <form className="stack" onSubmit={submitNewPassword}>
+            <label htmlFor="reset-new-password">
+              <span><Lock size={17} /> New password</span>
+              <input
+                id="reset-new-password"
+                type="password"
+                autoComplete="new-password"
+                placeholder="6+ characters"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
+            </label>
+            <label htmlFor="reset-confirm-password">
+              <span><Lock size={17} /> Confirm new password</span>
+              <input
+                id="reset-confirm-password"
+                type="password"
+                autoComplete="new-password"
+                placeholder="Re-enter password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+              />
+            </label>
+            {errorMsg && <p className="save-status">{errorMsg}</p>}
+            <button type="submit" className="hero-action compact" disabled={phase === "saving"}>
+              {phase === "saving" ? "Updating password…" : "Save New Password"}
+            </button>
+          </form>
+        )}
+        {phase === "done" && (
+          <div className="stack">
+            <p className="auth-verified-banner">
+              <Check size={16} />{" "}
+              {mode === "verifyEmail"
+                ? "Your email address is verified and ready."
+                : "Your password has been updated. You can sign in right away."}
+            </p>
+            <button type="button" className="hero-action compact" onClick={onDone}>
+              Continue to AceTrack
+            </button>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function AccountScreen({
   accountStatus,
   appUser,
   isEntry = false,
   onAnonymous,
   onCreate,
+  onDeleteAccount,
   onNavigate,
   onOpenPairRemote,
+  onRefreshVerification,
+  onResendVerification,
   onResetPassword,
   onSignIn,
   onSignOut
@@ -4592,37 +6357,50 @@ function AccountScreen({
   isEntry?: boolean;
   onAnonymous: () => Promise<void>;
   onCreate: (email: string, password: string) => Promise<void>;
+  onDeleteAccount?: (passwordForReauth?: string) => Promise<void>;
   onNavigate: (screen: Screen) => void;
   onOpenPairRemote?: () => void;
+  onRefreshVerification?: () => Promise<void>;
+  onResendVerification?: () => Promise<void>;
   onResetPassword: (email: string) => Promise<void>;
   onSignIn: (email: string, password: string) => Promise<void>;
   onSignOut: () => Promise<void>;
 }) {
+  const isGuest = Boolean(appUser?.isAnonymous);
+  const isRegistered = Boolean(appUser?.email);
+  const [authTab, setAuthTab] = useState<"sign-in" | "create">(() => (!isEntry && isGuest ? "create" : "sign-in"));
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [formStatus, setFormStatus] = useState("");
-  const [authAction, setAuthAction] = useState<"sign-in" | "create" | "reset" | "guest" | undefined>();
-  const isGuest = appUser?.mode === "firebase" && appUser.isAnonymous;
-  const isRegistered = Boolean(appUser?.email);
-  const createLabel = isGuest ? "Upgrade guest account" : "Create account";
+  const [authAction, setAuthAction] = useState<"sign-in" | "create" | "reset" | "guest" | "verify" | "delete" | undefined>();
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [needsDeleteReauth, setNeedsDeleteReauth] = useState(false);
+
+  useEffect(() => {
+    if (!isEntry && isGuest) {
+      setAuthTab("create");
+    }
+  }, [isEntry, isGuest]);
+
   const statusLabel = isRegistered ? appUser?.email : accountStatus;
   const normalizedEmail = email.trim().toLowerCase();
 
   async function runAuth(action: "sign-in" | "create") {
     if (!normalizedEmail || password.length < 6) {
-      setFormStatus("Use an email and a password with 6+ characters.");
+      setFormStatus("Enter a valid email and a password with 6+ characters.");
       return;
     }
 
     try {
       setAuthAction(action);
-      setFormStatus(action === "sign-in" ? "Signing in..." : "Creating account...");
+      setFormStatus(action === "sign-in" ? "Signing in..." : isGuest ? "Upgrading guest account..." : "Creating account...");
       if (action === "sign-in") {
         await withFriendlyTimeout(onSignIn(normalizedEmail, password), "Sign in is taking too long. Check the connection and try again.");
       } else {
         await withFriendlyTimeout(onCreate(normalizedEmail, password), "Account creation is taking too long. Check the connection and try again.");
       }
-      setFormStatus("Account ready.");
+      setFormStatus(action === "create" ? "Account ready · Verification email sent!" : "Signed in.");
     } catch (error) {
       setFormStatus(getAuthErrorMessage(error));
     } finally {
@@ -4631,16 +6409,17 @@ function AccountScreen({
   }
 
   async function runPasswordReset() {
-    if (!normalizedEmail) {
-      setFormStatus("Enter your email first.");
+    const target = normalizedEmail || (appUser?.email?.trim().toLowerCase() ?? "");
+    if (!target) {
+      setFormStatus("Enter your email address above first, then tap Forgot password.");
       return;
     }
 
     try {
       setAuthAction("reset");
-      setFormStatus("Sending reset email...");
-      await withFriendlyTimeout(onResetPassword(normalizedEmail), "Password reset is taking too long. Check the connection and try again.");
-      setFormStatus("Password reset email sent.");
+      setFormStatus("Sending password reset email...");
+      await withFriendlyTimeout(onResetPassword(target), "Password reset is taking too long. Check the connection and try again.");
+      setFormStatus(`Password reset link sent to ${target}. Check Inbox or Promotions.`);
     } catch (error) {
       setFormStatus(getAuthErrorMessage(error));
     } finally {
@@ -4660,70 +6439,295 @@ function AccountScreen({
     }
   }
 
+  async function runResendVerify() {
+    if (!onResendVerification) return;
+    try {
+      setAuthAction("verify");
+      setFormStatus("Sending verification email...");
+      await onResendVerification();
+      setFormStatus(`Verification email sent to ${appUser?.email}.`);
+    } catch (error) {
+      setFormStatus(getAuthErrorMessage(error));
+    } finally {
+      setAuthAction(undefined);
+    }
+  }
+
+  async function runConfirmDelete() {
+    if (!onDeleteAccount) return;
+    if (needsDeleteReauth && !deletePassword) {
+      setFormStatus("Enter your current password to confirm account deletion.");
+      return;
+    }
+    try {
+      setAuthAction("delete");
+      setFormStatus("Deleting account and saved data...");
+      await onDeleteAccount(deletePassword || undefined);
+    } catch (error) {
+      const code = typeof error === "object" && error && "code" in error ? String((error as { code?: string }).code) : "";
+      if (code === "auth/requires-recent-login") {
+        setNeedsDeleteReauth(true);
+        setFormStatus("For security, enter your password below to confirm account deletion.");
+      } else {
+        setFormStatus(getAuthErrorMessage(error));
+      }
+    } finally {
+      setAuthAction(undefined);
+    }
+  }
+
   return (
     <section className={`screen content account-screen ${isEntry ? "entry-screen" : ""}`}>
       <header className="simple-header">
         {isEntry && <AceTrackWordmark />}
-        <p className="eyebrow">{isEntry ? "Welcome" : "AceTrack account"}</p>
-        <h1>{isEntry ? "Log in to start tracking." : "Save every match."}</h1>
-        <p>{isEntry ? "Create your profile, save matches, and keep every point synced." : "Manage your login, guest mode, and saved match identity."}</p>
+        <p className="eyebrow">{isEntry ? "Courtside Tennis Scoring" : "AceTrack account"}</p>
+        <h1>{isEntry ? "Track every point." : isRegistered ? "Your AceTrack account." : "Save every match."}</h1>
+        <p>
+          {isEntry
+            ? "One-tap courtside scoring, honest serve stats, AI line calls, and cloud match history."
+            : isGuest
+              ? "Upgrade your guest session to keep every match, badge, and XP synced across devices."
+              : "Manage your verified email, login session, and saved match data."}
+        </p>
+        {isEntry && (
+          <ul className="entry-feature-highlights" aria-label="AceTrack highlights">
+            <li><Check size={15} /> 1-tap courtside point &amp; serve stats</li>
+            <li><Check size={15} /> Retro-tag Aces, Winners &amp; Errors anytime</li>
+            <li><Check size={15} /> Cloud match sync &amp; shareable analytics posters</li>
+          </ul>
+        )}
       </header>
 
-      <form
-        className="login-card"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void runAuth("sign-in");
-        }}
-      >
+      <div className="account-cards-col">
         {!isEntry && (
-          <div className="account-summary">
-            <span>{isRegistered ? "Registered account" : isGuest ? "Guest account" : "Signed out"}</span>
-            <strong>{statusLabel}</strong>
-            <p>{isGuest ? "Add an email and password to keep this guest profile." : isRegistered ? "Your matches are tied to this login." : "Sign in or create an account to sync matches."}</p>
+          <div className="account-summary-card">
+            <div className="account-summary">
+              <div className="account-summary-top">
+                <span>{isRegistered ? "Registered account" : isGuest ? "Guest session" : "Signed out"}</span>
+                {isRegistered && (
+                  <span className={appUser?.emailVerified ? "email-verify-pill is-verified" : "email-verify-pill is-unverified"}>
+                    {appUser?.emailVerified ? "Verified" : "Unverified email"}
+                  </span>
+                )}
+              </div>
+              <strong>{statusLabel}</strong>
+              <p>
+                {isGuest
+                  ? "Your matches are currently stored in this guest session. Upgrade below so you never lose them."
+                  : "Your saved matches, badges, and XP are synced to this account."}
+              </p>
+            </div>
+
+            {isRegistered && !appUser?.emailVerified && (
+              <div className="auth-warning-banner" role="status">
+                <AlertTriangle size={16} />
+                <div>
+                  <strong>Verify {appUser?.email}</strong>
+                  <p>Unverified emails cannot reliably receive password resets if locked out.</p>
+                  <div className="verify-banner-actions">
+                    <button type="button" className="ghost-button" disabled={Boolean(authAction)} onClick={runResendVerify}>
+                      <Mail size={14} /> {authAction === "verify" ? "Sending…" : "Send verification email"}
+                    </button>
+                    {onRefreshVerification && (
+                      <button type="button" className="ghost-button" disabled={Boolean(authAction)} onClick={() => void onRefreshVerification()}>
+                        <RefreshCw size={14} /> I've verified · Refresh
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {isRegistered && (
+              <div className="registered-quick-actions">
+                <button type="button" className="ghost-button" disabled={Boolean(authAction)} onClick={runPasswordReset}>
+                  <Lock size={15} /> Send password reset email
+                </button>
+                <button type="button" className="ghost-button quiet" disabled={Boolean(authAction)} onClick={onSignOut}>
+                  <LogOut size={16} /> Sign out
+                </button>
+              </div>
+            )}
           </div>
         )}
-        <label htmlFor="account-email">
-          <span><Mail size={17} /> Email</span>
-          <input
-            id="account-email"
-            name="email"
-            autoComplete="email"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            placeholder="you@example.com"
-            type="email"
-          />
-        </label>
-        <label htmlFor="account-password">
-          <span><Lock size={17} /> Password</span>
-          <input
-            id="account-password"
-            name="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            placeholder="6+ characters"
-            type="password"
-          />
-        </label>
-        <div className="account-actions">
-          <button type="submit" className="hero-action compact" disabled={Boolean(authAction)}><LogIn size={18} /> {authAction === "sign-in" ? "Signing in..." : "Sign in"}</button>
-          <button type="button" className="ghost-button" disabled={Boolean(authAction)} onClick={() => runAuth("create")}>{authAction === "create" ? "Creating..." : createLabel}</button>
-          <button type="button" className="ghost-button" disabled={Boolean(authAction)} onClick={runPasswordReset}>{authAction === "reset" ? "Sending..." : "Forgot password"}</button>
-          <button type="button" className="ghost-button" disabled={Boolean(authAction)} onClick={runGuest}>{authAction === "guest" ? "Starting..." : "Continue as guest"}</button>
-          {isEntry && onOpenPairRemote && (
-            <button type="button" className="ghost-button tripod-entry-btn" onClick={onOpenPairRemote}>
-              <Smartphone size={17} /> Pair Tripod Remote (6-Digit Code)
-            </button>
-          )}
-          {!isEntry && <button type="button" className="ghost-button quiet" disabled={Boolean(authAction)} onClick={onSignOut}><LogOut size={18} /> Sign out</button>}
-        </div>
-        <p className="save-status">{formStatus}</p>
-        <p className="auth-help">Created an account before? Use the same email with Sign in. If it says incorrect, use Forgot password.</p>
-      </form>
 
-      {!isEntry && <button className="ghost-button" onClick={() => onNavigate("profile")}>Back to profile</button>}
+        {(!isRegistered || isEntry) && (
+          <form
+            className="login-card"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void runAuth(authTab);
+            }}
+          >
+            <div className="auth-mode-tabs" role="tablist" aria-label="Authentication mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={authTab === "sign-in"}
+                className={authTab === "sign-in" ? "active" : ""}
+                onClick={() => {
+                  setAuthTab("sign-in");
+                  setFormStatus("");
+                }}
+              >
+                {isGuest && !isEntry ? "Sign In Existing" : "Sign In"}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={authTab === "create"}
+                className={authTab === "create" ? "active" : ""}
+                onClick={() => {
+                  setAuthTab("create");
+                  setFormStatus("");
+                }}
+              >
+                {isGuest && !isEntry ? "Upgrade Guest" : "Create Account"}
+              </button>
+            </div>
+
+            <p className="auth-mode-caption">
+              {authTab === "create"
+                ? isGuest && !isEntry
+                  ? "Link an email and password to keep 100% of your guest matches, stats, and XP."
+                  : "Create a new AceTrack account. We'll send a confirmation link to verify your email."
+                : isGuest && !isEntry
+                  ? "Switch to an existing AceTrack account you created earlier."
+                  : "Welcome back — sign in with your existing AceTrack email and password."}
+            </p>
+
+            <label htmlFor="account-email">
+              <span><Mail size={17} /> Email</span>
+              <input
+                id="account-email"
+                name="email"
+                autoComplete="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder="you@example.com"
+                type="email"
+              />
+            </label>
+            <label htmlFor="account-password">
+              <div className="password-label-row">
+                <span><Lock size={17} /> Password</span>
+                {authTab === "sign-in" && (
+                  <button
+                    type="button"
+                    className="forgot-inline-btn"
+                    disabled={Boolean(authAction)}
+                    onClick={runPasswordReset}
+                  >
+                    {authAction === "reset" ? "Sending..." : "Forgot password?"}
+                  </button>
+                )}
+              </div>
+              <input
+                id="account-password"
+                name="password"
+                autoComplete={authTab === "create" ? "new-password" : "current-password"}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder="6+ characters"
+                type="password"
+              />
+            </label>
+            <div className="account-actions">
+              <button type="submit" className="hero-action compact" disabled={Boolean(authAction)}>
+                {authTab === "sign-in" ? (
+                  <><LogIn size={18} /> {authAction === "sign-in" ? "Signing in..." : "Sign in"}</>
+                ) : (
+                  <><UserPlus size={18} /> {authAction === "create" ? "Saving..." : isGuest && !isEntry ? "Upgrade & Keep Guest Data" : "Create account"}</>
+                )}
+              </button>
+
+              {isEntry && (
+                <div className="account-secondary-row">
+                  <button type="button" className="ghost-button" disabled={Boolean(authAction)} onClick={runGuest}>
+                    {authAction === "guest" ? "Starting..." : "Continue as guest"}
+                  </button>
+                  {onOpenPairRemote && (
+                    <button type="button" className="ghost-button tripod-entry-btn" onClick={onOpenPairRemote}>
+                      <Smartphone size={17} /> Pair Tripod
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {!isEntry && isGuest && (
+                <button type="button" className="ghost-button quiet" disabled={Boolean(authAction)} onClick={onSignOut}>
+                  <LogOut size={18} /> Sign out guest session
+                </button>
+              )}
+            </div>
+            {formStatus && <p className="save-status">{formStatus}</p>}
+          </form>
+        )}
+
+        {!isEntry && isRegistered && formStatus && <p className="save-status">{formStatus}</p>}
+
+        {!isEntry && onDeleteAccount && (
+          <article className="danger-zone-card">
+            <div>
+              <p className="eyebrow">Danger zone</p>
+              <strong>Delete account &amp; data</strong>
+              <p>Permanently remove this account, your profile, and all saved matches from AceTrack and Firebase.</p>
+            </div>
+            {!showDeleteConfirm ? (
+              <button
+                type="button"
+                className="ghost-button danger-text"
+                onClick={() => {
+                  setShowDeleteConfirm(true);
+                  setFormStatus("");
+                }}
+              >
+                <Trash2 size={16} /> Delete Account
+              </button>
+            ) : (
+              <div className="delete-account-confirm" role="alertdialog" aria-label="Confirm account deletion">
+                <p>Are you sure? Your saved matches and profile cannot be recovered after deletion.</p>
+                {(needsDeleteReauth || isRegistered) && (
+                  <label htmlFor="delete-reauth-password">
+                    <span>Confirm password {needsDeleteReauth ? "(required)" : "(if prompted)"}</span>
+                    <input
+                      id="delete-reauth-password"
+                      type="password"
+                      autoComplete="current-password"
+                      placeholder="Current password"
+                      value={deletePassword}
+                      onChange={(e) => setDeletePassword(e.target.value)}
+                    />
+                  </label>
+                )}
+                <div className="confirm-modal-actions">
+                  <button
+                    type="button"
+                    className="hero-action compact danger-cta"
+                    disabled={authAction === "delete"}
+                    onClick={() => void runConfirmDelete()}
+                  >
+                    <Trash2 size={16} /> {authAction === "delete" ? "Deleting…" : "Permanently Delete"}
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    onClick={() => {
+                      setShowDeleteConfirm(false);
+                      setNeedsDeleteReauth(false);
+                      setDeletePassword("");
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </article>
+        )}
+
+        {!isEntry && <button className="ghost-button" onClick={() => onNavigate("profile")}>Back to profile</button>}
+      </div>
     </section>
   );
 }
@@ -5346,33 +7350,142 @@ function EmptyState({
 }
 
 function TennisCourtMapCard({
+  cityQuery,
+  courtCheckIns,
+  courtDirections,
+  courtKind,
+  courtVotes,
   courts,
   isLoading,
+  loadingDirectionsId,
+  locationContext,
   origin,
   radiusKm,
   status,
-  onRefresh
+  topRatedOnly,
+  onCheckInCourt,
+  onCityQueryChange,
+  onHostHit,
+  onInviteCourt,
+  onKindChange,
+  onLoadDirections,
+  onRefresh,
+  onSearchCity,
+  onShareCourt,
+  onToggleTopRated,
+  onVoteCourt
 }: {
+  cityQuery: string;
+  courtCheckIns: Record<string, CourtCheckIn[]>;
+  courtDirections: Record<string, CourtDirections>;
+  courtKind: CourtKind;
+  courtVotes: Record<string, CourtVoteRecord>;
   courts: TennisCourt[];
   isLoading: boolean;
+  loadingDirectionsId?: string;
+  locationContext?: LocationContext;
   origin?: GpsPoint;
   radiusKm: number;
   status: string;
+  topRatedOnly: boolean;
+  onCheckInCourt: (court: TennisCourt, status: CourtConditionStatus) => void;
+  onCityQueryChange: (city: string) => void;
+  onHostHit: (court: TennisCourt) => void;
+  onInviteCourt: (court: TennisCourt) => void;
+  onKindChange: (kind: CourtKind) => void;
+  onLoadDirections: (court: TennisCourt) => void;
   onRefresh: () => void | Promise<void>;
+  onSearchCity: () => void | Promise<void>;
+  onShareCourt: (court: TennisCourt) => void;
+  onToggleTopRated: () => void;
+  onVoteCourt: (courtId: string, vote: "like" | "dislike") => void;
 }) {
-  const markers = origin ? createCourtMapMarkers(origin, courts, radiusKm) : [];
+  const [openCheckInCourtId, setOpenCheckInCourtId] = useState<string | null>(null);
+  const filteredCourts = courts.filter((court) => {
+    if (courtKind === "indoor" && court.environment !== "indoor" && court.environment !== "both") return false;
+    if (courtKind === "outdoor" && court.environment === "indoor") return false;
+    if (topRatedOnly && (court.rating ?? 0) < 4.3) return false;
+    return true;
+  });
+  const markers = origin ? createCourtMapMarkers(origin, filteredCourts, radiusKm) : [];
   const mapTiles = origin ? createOsmTileGrid(origin, radiusKm) : [];
-  const visibleCourts = courts.slice(0, 6);
+  const visibleCourts = filteredCourts.slice(0, 10);
+  const weather = locationContext?.weather;
+  const area = locationContext?.area;
 
   return (
     <article className="tennis-court-card">
       <div className="section-row">
         <div>
-          <p className="eyebrow">Tennis courts</p>
-          <h2>Courts in your area</h2>
+          <p className="eyebrow">Tennis courts & clubs</p>
+          <h2>Find courts & play</h2>
         </div>
-        <button className="text-button" disabled={isLoading} onClick={onRefresh}>{isLoading ? "Searching..." : courts.length ? "Refresh" : "Find courts"}</button>
+        <button className="text-button" disabled={isLoading} onClick={onRefresh}>
+          {isLoading ? "Searching..." : courts.length ? "Refresh GPS" : "Use GPS"}
+        </button>
       </div>
+
+      <form
+        className="court-city-search"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSearchCity();
+        }}
+      >
+        <input
+          aria-label="Search courts by city or neighborhood"
+          onChange={(event) => onCityQueryChange(event.target.value)}
+          placeholder="Search city or neighborhood (e.g. Toronto)"
+          value={cityQuery}
+        />
+        <button className="ghost-button" disabled={isLoading} type="submit">
+          Search
+        </button>
+      </form>
+
+      <div className="court-kind-pills">
+        {(
+          [
+            ["all", "All Courts"],
+            ["indoor", "Indoor"],
+            ["outdoor", "Outdoor"],
+            ["clubs", "Clubs"]
+          ] as const
+        ).map(([kind, label]) => (
+          <button
+            className={courtKind === kind ? "active" : ""}
+            key={kind}
+            onClick={() => onKindChange(kind)}
+            type="button"
+          >
+            {label}
+          </button>
+        ))}
+        <button
+          className={topRatedOnly ? "active" : ""}
+          onClick={onToggleTopRated}
+          type="button"
+        >
+          ★ 4.3+ Quality
+        </button>
+      </div>
+
+      {(area || weather) && (
+        <div className={`court-weather-strip ${weather?.playability.status || "ideal"}`}>
+          <div>
+            <strong>{area?.label || "Court conditions"}</strong>
+            {weather && (
+              <span>
+                {weather.tempC !== undefined ? `${weather.tempC}°C` : ""}
+                {weather.windKmh !== undefined ? ` · ${weather.windKmh} km/h wind` : ""}
+                {weather.precipChance > 0 ? ` · ${weather.precipChance}% rain` : ""}
+              </span>
+            )}
+          </div>
+          {weather && <span className="playability-pill">{weather.playability.label}</span>}
+        </div>
+      )}
+
       <p className="court-map-status">{status}</p>
       <div className={origin ? "court-map-shell" : "court-map-shell empty"}>
         {origin ? (
@@ -5407,25 +7520,129 @@ function TennisCourtMapCard({
         ) : (
           <div className="court-map-empty">
             <MapPin size={22} />
-            <strong>Share GPS to load nearby courts</strong>
+            <strong>Share GPS or search a city above</strong>
           </div>
         )}
       </div>
       <div className="court-list">
-        {visibleCourts.map((court) => (
-          <a className="court-row" href={getMapsUrl(court)} key={court.id} rel="noreferrer" target="_blank">
-            <span><MapPin size={17} /></span>
-            <div>
-              <strong>{court.name}</strong>
-              <small>{court.distance}{court.details ? ` · ${court.details}` : ""}</small>
+        {visibleCourts.map((court) => {
+          const dirs = courtDirections[court.id];
+          const isLoadingDirs = loadingDirectionsId === court.id;
+          const voteRecord = courtVotes[court.id] ?? { likes: 0, dislikes: 0 };
+          const latestCheckIn = courtCheckIns[court.id]?.[0];
+          const envBadge = court.environment === "indoor" ? "Indoor" : court.environment === "both" ? "Indoor · Outdoor" : "Outdoor";
+          return (
+            <div className="court-row rich-court-row" key={court.id}>
+              <div className="court-row-top">
+                <div className="court-row-body">
+                  <div className="court-row-title">
+                    <strong>{court.name}</strong>
+                  </div>
+                  <div className="court-badges-row">
+                    <span className={`court-env-pill ${court.environment || "outdoor"}`}>{envBadge}</span>
+                    {court.quality && <span className={`court-quality-pill ${court.quality.tier}`}>{court.quality.label}</span>}
+                    {typeof court.rating === "number" && (
+                      <span className="court-rating-pill">
+                        <Star size={12} /> {court.rating.toFixed(1)}
+                        {typeof court.reviews === "number" ? ` (${court.reviews})` : ""}
+                      </span>
+                    )}
+                    {latestCheckIn && (
+                      <span className={`court-checkin-pill ${latestCheckIn.status}`}>
+                        <Check size={11} /> {latestCheckIn.label}
+                      </span>
+                    )}
+                  </div>
+                  <small>
+                    {court.distance}
+                    {court.openNow ? ` · ${court.openNow}` : ""}
+                    {court.details && !court.openNow ? ` · ${court.details}` : ""}
+                  </small>
+                  {court.address && <small className="court-address-line">{court.address}</small>}
+                  {dirs && (dirs.walk || dirs.drive) && (
+                    <small className="court-eta-line">
+                      {dirs.walk ? `${dirs.walk.minutes} min walk` : ""}
+                      {dirs.walk && dirs.drive ? " · " : ""}
+                      {dirs.drive ? `${dirs.drive.minutes} min drive` : ""}
+                    </small>
+                  )}
+                </div>
+              </div>
+              {openCheckInCourtId === court.id && (
+                <div className="court-checkin-picker">
+                  <span>Live court report:</span>
+                  {COURT_CONDITION_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.status}
+                      onClick={() => {
+                        onCheckInCourt(court, opt.status);
+                        setOpenCheckInCourtId(null);
+                      }}
+                      type="button"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="court-row-footer">
+                <div className="court-vote-group">
+                  <button
+                    aria-label={`Like ${court.name}`}
+                    className={voteRecord.userVote === "like" ? "court-vote-btn active" : "court-vote-btn"}
+                    onClick={() => onVoteCourt(court.id, "like")}
+                    type="button"
+                  >
+                    <ThumbsUp size={13} /> {voteRecord.likes > 0 ? voteRecord.likes : "Like"}
+                  </button>
+                  <button
+                    aria-label={`Dislike ${court.name}`}
+                    className={voteRecord.userVote === "dislike" ? "court-vote-btn dislike active" : "court-vote-btn"}
+                    onClick={() => onVoteCourt(court.id, "dislike")}
+                    type="button"
+                  >
+                    <ThumbsDown size={13} /> {voteRecord.dislikes > 0 ? voteRecord.dislikes : ""}
+                  </button>
+                  <button
+                    className="court-vote-btn"
+                    onClick={() => setOpenCheckInCourtId((id) => (id === court.id ? null : court.id))}
+                    type="button"
+                  >
+                    <Check size={13} /> Status
+                  </button>
+                </div>
+                <div className="court-row-actions">
+                  <button className="court-mini-btn primary" onClick={() => onHostHit(court)} type="button">
+                    <Plus size={13} /> Host Hit
+                  </button>
+                  <button className="court-mini-btn" onClick={() => onInviteCourt(court)} type="button">
+                    <UserPlus size={13} /> Invite
+                  </button>
+                  <button className="court-mini-btn" onClick={() => onShareCourt(court)} type="button">
+                    <Share2 size={13} /> Share
+                  </button>
+                  {origin && !dirs && (
+                    <button
+                      className="court-mini-btn"
+                      disabled={isLoadingDirs}
+                      onClick={() => onLoadDirections(court)}
+                      type="button"
+                    >
+                      {isLoadingDirs ? "..." : "ETA"}
+                    </button>
+                  )}
+                  <a className="court-mini-btn" href={getMapsUrl(court)} rel="noreferrer" target="_blank">
+                    Maps <ArrowRight size={13} />
+                  </a>
+                </div>
+              </div>
             </div>
-            <ArrowRight size={17} />
-          </a>
-        ))}
+          );
+        })}
         {!visibleCourts.length && (
           <div className="court-empty-row">
-            <strong>{origin ? "No courts found in this radius" : "No court search yet"}</strong>
-            <span>{origin ? "Try a wider distance or refresh GPS." : "Tap Find courts to search OpenStreetMap near you."}</span>
+            <strong>{origin ? "No courts match this filter" : "No court search yet"}</strong>
+            <span>{origin ? "Try switching between All, Indoor, Outdoor, or clearing the 4.3+ filter." : "Tap Use GPS or search any city above to discover courts."}</span>
           </div>
         )}
       </div>
@@ -5605,36 +7822,50 @@ function MenuIcon() {
   return <span className="menu-lines" aria-hidden="true"><i /><i /><i /></span>;
 }
 
+function getPublicAppOrigin(): string {
+  const { origin, hostname } = window.location;
+  // Vercel deployment/preview URLs (*-flavios-projects-*.vercel.app) are behind Vercel SSO;
+  // always point QR codes and shared links to the public production alias.
+  if (/^acetrack-skln-[a-z0-9-]+-flavios-projects-[a-z0-9]+\.vercel\.app$/i.test(hostname)) {
+    return "https://acetrack-skln.vercel.app";
+  }
+  return origin;
+}
+
 function getWatchParam(): string | undefined {
   const value = new URLSearchParams(window.location.search).get("watch")?.trim();
   return value || undefined;
 }
 
+function getPairParam(): string | undefined {
+  const raw = new URLSearchParams(window.location.search).get("pair")?.trim();
+  if (!raw) return undefined;
+  return normalizePairCode(raw) || undefined;
+}
+
 function getRemoteRouteParams(): RemoteRouteParams | undefined {
   const params = new URLSearchParams(window.location.search);
-  const sessionId = params.get("remote");
-  const token = params.get("token");
+  const sessionId = params.get("remote") || params.get("r");
+  const token = params.get("token") || params.get("t");
   if (!sessionId || !token) return undefined;
 
   return {
-    players: [params.get("a") || "Player 1", params.get("b") || "Player 2"],
+    players: [params.get("a") || "Player", params.get("b") || "Opponent"],
     sessionId,
     token,
-    broadcastId: params.get("feed") || undefined,
-    pairCode: params.get("code") || undefined
+    broadcastId: params.get("feed") || params.get("f") || undefined,
+    pairCode: params.get("code") || params.get("c") || undefined
   };
 }
 
 function getRemoteScoringUrl(session: MatchRemoteSession) {
-  const url = new URL(window.location.href);
-  url.hash = "";
-  url.search = "";
-  url.searchParams.set("remote", session.id);
-  url.searchParams.set("token", session.token);
-  url.searchParams.set("a", session.players[0]);
-  url.searchParams.set("b", session.players[1]);
-  if (session.broadcastId) url.searchParams.set("feed", session.broadcastId);
-  if (session.pairCode) url.searchParams.set("code", session.pairCode);
+  const url = new URL("/", getPublicAppOrigin());
+  url.searchParams.set("r", session.id);
+  url.searchParams.set("t", session.token);
+  if (session.players[0] && session.players[0] !== "Player") url.searchParams.set("a", session.players[0]);
+  if (session.players[1] && session.players[1] !== "Opponent") url.searchParams.set("b", session.players[1]);
+  if (session.broadcastId) url.searchParams.set("f", session.broadcastId);
+  if (session.pairCode) url.searchParams.set("c", session.pairCode);
   return url.toString();
 }
 
@@ -6212,14 +8443,14 @@ function formatMessageTime(createdAt: string) {
 }
 
 function getFriendInviteUrl(profile: UserProfile, userId?: string) {
-  const url = new URL(window.location.origin);
+  const url = new URL("/", getPublicAppOrigin());
   url.searchParams.set("invite", "friend");
   url.searchParams.set("fromName", profile.name);
   if (userId) url.searchParams.set("from", userId);
   return url.toString();
 }
 
-function getSmsInviteHref(playerName: string, inviteUrl = window.location.origin) {
+function getSmsInviteHref(playerName: string, inviteUrl = getPublicAppOrigin()) {
   const body = `Join me on AceTrack for a tennis match. I am ${playerName}. ${inviteUrl}`;
   return `sms:&body=${encodeURIComponent(body)}`;
 }
@@ -6851,6 +9082,9 @@ function getAuthErrorMessage(error: unknown) {
   const code = typeof error === "object" && error && "code" in error ? String((error as { code?: unknown }).code) : "";
   const detail = `${code} ${message}`;
 
+  if (detail.includes("auth/invalid-action-code") || detail.includes("auth/expired-action-code")) {
+    return "This reset or verification link has expired or was already used. Request a fresh link from Sign in.";
+  }
   if (detail.includes("auth/email-already-in-use")) return "That email already has an account. Use Sign in or Forgot password.";
   if (detail.includes("auth/credential-already-in-use")) return "That email is already linked to another account. Sign out, then sign in with that email.";
   if (detail.includes("auth/invalid-email")) return "Use a valid email address.";
@@ -7027,12 +9261,13 @@ function createShareCardSvg(
     borderStroke = "#c59d4c";
   }
 
-  const offset = ratio === "9:16" ? 300 : 0;
-  const cardY = 320 + offset;
-  const cardHeight = ratio === "1:1" ? 700 : 1200;
-  const scoreY = cardY + cardHeight + 40;
-  const winnerBadgeY = scoreY + 10;
-  const footerY = height - 80;
+  const isSquare = ratio === "1:1";
+  const offset = isSquare ? 0 : 120;
+  const cardY = isSquare ? 232 : 300;
+  const cardHeight = isSquare ? 620 : 1240;
+  const scoreY = cardY + cardHeight + (isSquare ? 46 : 72);
+  const winnerBadgeY = scoreY + (isSquare ? 2 : 8);
+  const footerY = isSquare ? 1040 : height - 68;
 
   // AI Commentary Selection
   let commentaryText = "";
@@ -7069,7 +9304,7 @@ function createShareCardSvg(
     if (currentLine) lines.push(currentLine.trim());
     return lines;
   };
-  const wrappedCommentary = wrapText(commentaryText);
+  const wrappedCommentary = wrapText(commentaryText, isSquare ? 88 : 58);
 
   // Generate Tennis Court Map
   let courtMapSvg = "";
@@ -7222,88 +9457,92 @@ function createShareCardSvg(
   <!-- Court Line Overlay Decal -->
   <path d="M94 ${820 + offset} C330 ${720 + offset} 620 ${700 + offset} 996 ${770 + offset}" stroke="${courtLinesColor}" stroke-opacity="0.25" stroke-width="3" fill="none"/>
   
-  <text x="92" y="110" fill="${brandColor}" font-family="${fontStack}" font-size="34" font-weight="900" letter-spacing="8">ACETRACK</text>
-  <text x="92" y="196" fill="${textTitleColor}" font-family="${fontStack}" font-size="72" font-weight="900">Match Analytics</text>
-  <text x="92" y="254" fill="${textSubColor}" font-family="${fontStack}" font-size="30">${safeLocation} · ${record.durationLabel}</text>
+  <text x="92" y="${isSquare ? 82 : 110}" fill="${brandColor}" font-family="${fontStack}" font-size="${isSquare ? 28 : 34}" font-weight="900" letter-spacing="8">ACETRACK</text>
+  <text x="92" y="${isSquare ? 154 : 196}" fill="${textTitleColor}" font-family="${fontStack}" font-size="${isSquare ? 64 : 72}" font-weight="900">Match Analytics</text>
+  <text x="92" y="${isSquare ? 200 : 254}" fill="${textSubColor}" font-family="${fontStack}" font-size="${isSquare ? 26 : 30}">${safeLocation} · ${record.durationLabel}</text>
   
   <g filter="url(#shadow)">
     <!-- Main Card Body -->
     <rect x="92" y="${cardY}" width="896" height="${cardHeight}" rx="36" fill="${cardBgFill}" stroke="${borderStroke}" stroke-width="${borderStroke !== 'none' ? '3' : '0'}"/>
     
     <!-- Player Headshot Cards -->
-    <circle cx="310" cy="${cardY + 130}" r="78" fill="${theme === 'classic' ? '#eef8c7' : theme === 'neon' ? '#293029' : theme === 'cyberpunk' ? '#1f0d36' : '#ebd9d0'}"/>
-    <text x="310" y="${cardY + 148}" fill="${theme === 'classic' ? '#536b16' : theme === 'neon' ? '#cdea5f' : theme === 'cyberpunk' ? '#ff007f' : '#d66840'}" text-anchor="middle" font-family="${fontStack}" font-size="44" font-weight="900">${safeInitials}</text>
+    <circle cx="310" cy="${cardY + (isSquare ? 92 : 130)}" r="${isSquare ? 60 : 78}" fill="${theme === 'classic' ? '#eef8c7' : theme === 'neon' ? '#293029' : theme === 'cyberpunk' ? '#1f0d36' : '#ebd9d0'}"/>
+    <text x="310" y="${cardY + (isSquare ? 108 : 148)}" fill="${theme === 'classic' ? '#536b16' : theme === 'neon' ? '#cdea5f' : theme === 'cyberpunk' ? '#ff007f' : '#d66840'}" text-anchor="middle" font-family="${fontStack}" font-size="${isSquare ? 40 : 44}" font-weight="900">${safeInitials}</text>
     
-    <circle cx="770" cy="${cardY + 130}" r="78" fill="${theme === 'classic' ? '#f1f3ea' : theme === 'neon' ? '#252925' : theme === 'cyberpunk' ? '#18122d' : '#ebd9d0'}"/>
-    <text x="770" y="${cardY + 148}" fill="${textSubColor}" text-anchor="middle" font-family="${fontStack}" font-size="44" font-weight="900">${safeOpponentInitials}</text>
+    <circle cx="770" cy="${cardY + (isSquare ? 92 : 130)}" r="${isSquare ? 60 : 78}" fill="${theme === 'classic' ? '#f1f3ea' : theme === 'neon' ? '#252925' : theme === 'cyberpunk' ? '#18122d' : '#ebd9d0'}"/>
+    <text x="770" y="${cardY + (isSquare ? 108 : 148)}" fill="${textSubColor}" text-anchor="middle" font-family="${fontStack}" font-size="${isSquare ? 40 : 44}" font-weight="900">${safeOpponentInitials}</text>
     
-    <circle cx="540" cy="${cardY + 130}" r="34" fill="${theme === 'classic' ? '#fbfde9' : theme === 'neon' ? '#1d221d' : '#f4efe2'}"/>
-    <text x="540" y="${cardY + 140}" fill="${textTitleColor}" text-anchor="middle" font-family="${fontStack}" font-size="22" font-weight="900">VS</text>
+    <circle cx="540" cy="${cardY + (isSquare ? 92 : 130)}" r="${isSquare ? 28 : 34}" fill="${theme === 'classic' ? '#fbfde9' : theme === 'neon' ? '#1d221d' : '#f4efe2'}"/>
+    <text x="540" y="${cardY + (isSquare ? 100 : 140)}" fill="${textTitleColor}" text-anchor="middle" font-family="${fontStack}" font-size="${isSquare ? 20 : 22}" font-weight="900">VS</text>
     
-    <text x="310" y="${cardY + 250}" fill="${textTitleColor}" text-anchor="middle" font-family="${fontStack}" font-size="38" font-weight="900">${safeName}</text>
-    <text x="310" y="${cardY + 294}" fill="${textSubColor}" text-anchor="middle" font-family="${fontStack}" font-size="24">${safeRating}</text>
+    <text x="310" y="${cardY + (isSquare ? 194 : 250)}" fill="${textTitleColor}" text-anchor="middle" font-family="${fontStack}" font-size="${isSquare ? 34 : 38}" font-weight="900">${safeName}</text>
+    <text x="310" y="${cardY + (isSquare ? 228 : 294)}" fill="${textSubColor}" text-anchor="middle" font-family="${fontStack}" font-size="${isSquare ? 22 : 24}">${safeRating}</text>
     
-    <text x="770" y="${cardY + 250}" fill="${textTitleColor}" text-anchor="middle" font-family="${fontStack}" font-size="38" font-weight="900">${safeOpponent}</text>
-    <text x="770" y="${cardY + 294}" fill="${textSubColor}" text-anchor="middle" font-family="${fontStack}" font-size="24">Opponent</text>
+    <text x="770" y="${cardY + (isSquare ? 194 : 250)}" fill="${textTitleColor}" text-anchor="middle" font-family="${fontStack}" font-size="${isSquare ? 34 : 38}" font-weight="900">${safeOpponent}</text>
+    <text x="770" y="${cardY + (isSquare ? 228 : 294)}" fill="${textSubColor}" text-anchor="middle" font-family="${fontStack}" font-size="${isSquare ? 22 : 24}">Opponent</text>
+
+    ${isSquare ? `<line x1="132" y1="${cardY + 252}" x2="948" y2="${cardY + 252}" stroke="rgba(0,0,0,0.06)" stroke-width="2"/>` : ""}
 
     <!-- DASHBOARD CONTENT DEPENDING ON RATIO -->
     ${ratio === "1:1" ? `
-      <!-- 1:1 Post Layout: Side-by-side Dashboard -->
+      <!-- 1:1 Post Layout: Clean Side-by-side Dashboard with zero overlap -->
       
       <!-- Left Column: Sets and Stats -->
       ${options.showSets ? `
         <!-- Sets Mini Table -->
-        <g transform="translate(130, ${cardY + 340})">
-          <text x="0" y="0" fill="${textSubColor}" font-family="${fontStack}" font-size="20" font-weight="800">SET BREAKDOWN</text>
-          <g transform="translate(0, 16)">
+        <g transform="translate(132, ${cardY + 284})">
+          <text x="0" y="0" fill="${textSubColor}" font-family="${fontStack}" font-size="18" font-weight="800" letter-spacing="1">SET BREAKDOWN</text>
+          <g transform="translate(0, 14)">
             <!-- Header Row -->
-            <rect width="360" height="34" fill="rgba(0,0,0,0.03)" rx="4"/>
-            <text x="12" y="22" fill="${textSubColor}" font-family="${fontStack}" font-size="16" font-weight="700">PLAYER</text>
-            <text x="200" y="22" fill="${textSubColor}" font-family="${fontStack}" font-size="16" font-weight="700" text-anchor="middle">S1</text>
-            <text x="260" y="22" fill="${textSubColor}" font-family="${fontStack}" font-size="16" font-weight="700" text-anchor="middle">S2</text>
-            <text x="320" y="22" fill="${textSubColor}" font-family="${fontStack}" font-size="16" font-weight="700" text-anchor="middle">S3</text>
+            <rect width="380" height="32" fill="rgba(0,0,0,0.035)" rx="6"/>
+            <text x="12" y="21" fill="${textSubColor}" font-family="${fontStack}" font-size="15" font-weight="700">PLAYER</text>
+            <text x="210" y="21" fill="${textSubColor}" font-family="${fontStack}" font-size="15" font-weight="700" text-anchor="middle">S1</text>
+            <text x="275" y="21" fill="${textSubColor}" font-family="${fontStack}" font-size="15" font-weight="700" text-anchor="middle">S2</text>
+            <text x="340" y="21" fill="${textSubColor}" font-family="${fontStack}" font-size="15" font-weight="700" text-anchor="middle">S3</text>
             
             <!-- Player 1 Row -->
-            <text x="12" y="60" fill="${textTitleColor}" font-family="${fontStack}" font-size="18" font-weight="800">${safeName.slice(0, 12)}</text>
-            <text x="200" y="60" fill="${textTitleColor}" font-family="${fontStack}" font-size="18" font-weight="800" text-anchor="middle">${record.sets?.[0]?.games?.[0] ?? "-"}</text>
-            <text x="260" y="60" fill="${textTitleColor}" font-family="${fontStack}" font-size="18" font-weight="800" text-anchor="middle">${record.sets?.[1]?.games?.[0] ?? "-"}</text>
-            <text x="320" y="60" fill="${textTitleColor}" font-family="${fontStack}" font-size="18" font-weight="800" text-anchor="middle">${record.sets?.[2]?.games?.[0] ?? "-"}</text>
+            <text x="12" y="58" fill="${textTitleColor}" font-family="${fontStack}" font-size="18" font-weight="800">${safeName.slice(0, 12)}</text>
+            <text x="210" y="58" fill="${textTitleColor}" font-family="${fontStack}" font-size="18" font-weight="800" text-anchor="middle">${record.sets?.[0]?.games?.[0] ?? "-"}</text>
+            <text x="275" y="58" fill="${textTitleColor}" font-family="${fontStack}" font-size="18" font-weight="800" text-anchor="middle">${record.sets?.[1]?.games?.[0] ?? "-"}</text>
+            <text x="340" y="58" fill="${textTitleColor}" font-family="${fontStack}" font-size="18" font-weight="800" text-anchor="middle">${record.sets?.[2]?.games?.[0] ?? "-"}</text>
             
             <!-- Player 2 Row -->
-            <text x="12" y="90" fill="${textSubColor}" font-family="${fontStack}" font-size="18" font-weight="800">${safeOpponent.slice(0, 12)}</text>
-            <text x="200" y="90" fill="${textSubColor}" font-family="${fontStack}" font-size="18" font-weight="800" text-anchor="middle">${record.sets?.[0]?.games?.[1] ?? "-"}</text>
-            <text x="260" y="90" fill="${textSubColor}" font-family="${fontStack}" font-size="18" font-weight="800" text-anchor="middle">${record.sets?.[1]?.games?.[1] ?? "-"}</text>
-            <text x="320" y="90" fill="${textSubColor}" font-family="${fontStack}" font-size="18" font-weight="800" text-anchor="middle">${record.sets?.[2]?.games?.[1] ?? "-"}</text>
+            <text x="12" y="88" fill="${textSubColor}" font-family="${fontStack}" font-size="18" font-weight="800">${safeOpponent.slice(0, 12)}</text>
+            <text x="210" y="88" fill="${textSubColor}" font-family="${fontStack}" font-size="18" font-weight="800" text-anchor="middle">${record.sets?.[0]?.games?.[1] ?? "-"}</text>
+            <text x="275" y="88" fill="${textSubColor}" font-family="${fontStack}" font-size="18" font-weight="800" text-anchor="middle">${record.sets?.[1]?.games?.[1] ?? "-"}</text>
+            <text x="340" y="88" fill="${textSubColor}" font-family="${fontStack}" font-size="18" font-weight="800" text-anchor="middle">${record.sets?.[2]?.games?.[1] ?? "-"}</text>
           </g>
         </g>
       ` : ""}
 
       ${options.showStats ? `
         <!-- Match Stats comparative bars -->
-        <g transform="translate(130, ${options.showSets ? cardY + 480 : cardY + 340})">
+        <g transform="translate(132, ${options.showSets ? cardY + 432 : cardY + 290})">
           <!-- Aces -->
-          <text x="0" y="0" fill="${textSubColor}" font-family="${fontStack}" font-size="16" font-weight="700">ACES (${p1Aces} vs ${p2Aces})</text>
-          <rect x="0" y="8" width="360" height="8" rx="4" fill="rgba(0,0,0,0.06)"/>
-          <rect x="0" y="8" width="${Math.round(3.6 * acesPct)}" height="8" rx="4" fill="${brandColor}" class="anim-bar-val"/>
+          <text x="0" y="0" fill="${textSubColor}" font-family="${fontStack}" font-size="15" font-weight="800">ACES (${p1Aces} vs ${p2Aces})</text>
+          <rect x="0" y="10" width="380" height="8" rx="4" fill="rgba(0,0,0,0.06)"/>
+          <rect x="0" y="10" width="${Math.round(3.8 * acesPct)}" height="8" rx="4" fill="${brandColor}" class="anim-bar-val"/>
           
           <!-- Winners -->
-          <text x="0" y="36" fill="${textSubColor}" font-family="${fontStack}" font-size="16" font-weight="700">WINNERS (${p1Winners} vs ${p2Winners})</text>
-          <rect x="0" y="44" width="360" height="8" rx="4" fill="rgba(0,0,0,0.06)"/>
-          <rect x="0" y="44" width="${Math.round(3.6 * winnersPct)}" height="8" rx="4" fill="${brandColor}" class="anim-bar-val"/>
+          <text x="0" y="42" fill="${textSubColor}" font-family="${fontStack}" font-size="15" font-weight="800">WINNERS (${p1Winners} vs ${p2Winners})</text>
+          <rect x="0" y="52" width="380" height="8" rx="4" fill="rgba(0,0,0,0.06)"/>
+          <rect x="0" y="52" width="${Math.round(3.8 * winnersPct)}" height="8" rx="4" fill="${brandColor}" class="anim-bar-val"/>
         </g>
       ` : ""}
 
-      <!-- Right Column: Court Map and Commentary -->
+      <!-- Right Column: Court Map -->
       ${options.showCourt ? `
-        <g transform="translate(580, ${cardY + 340})">
+        <g transform="translate(596, ${cardY + 296})">
           ${courtMapSvg}
         </g>
       ` : ""}
 
       ${commentaryText ? `
-        <g transform="translate(130, ${cardY + 540})">
-          <rect x="-10" y="-22" width="810" height="52" fill="rgba(0,0,0,0.02)" rx="8"/>
-          <text x="0" y="0" fill="${textTitleColor}" font-family="${fontStack}" font-size="15" font-style="italic" font-weight="700">${wrappedCommentary[0] || ""}</text>
+        <g transform="translate(132, ${cardY + 524})">
+          <rect x="0" y="0" width="816" height="76" fill="rgba(0,0,0,0.03)" rx="16"/>
+          <text x="20" y="30" fill="${textTitleColor}" font-family="${fontStack}" font-size="16" font-style="italic" font-weight="700">
+            ${wrappedCommentary.slice(0, 2).map((line, idx) => `<tspan x="20" dy="${idx === 0 ? 0 : 24}">${line}</tspan>`).join("")}
+          </text>
         </g>
       ` : ""}
     ` : `
@@ -7371,13 +9610,13 @@ function createShareCardSvg(
     `}
   </g>
   
-  <text x="92" y="${scoreY}" fill="${textSubColor}" font-family="${fontStack}" font-size="30" font-weight="800">FINAL SCORE</text>
-  <text x="92" y="${scoreY + 80}" fill="${textTitleColor}" font-family="${fontStack}" font-size="64" font-weight="900">${safeFinalScore}</text>
+  <text x="92" y="${scoreY}" fill="${textSubColor}" font-family="${fontStack}" font-size="${isSquare ? 24 : 30}" font-weight="800" letter-spacing="1">FINAL SCORE</text>
+  <text x="92" y="${scoreY + (isSquare ? 68 : 80)}" fill="${textTitleColor}" font-family="${fontStack}" font-size="${isSquare ? 58 : 64}" font-weight="900">${safeFinalScore}</text>
   
-  <rect x="676" y="${winnerBadgeY}" width="236" height="72" rx="36" fill="${winnerBg}"/>
-  <text x="794" y="${winnerBadgeY + 46}" fill="${winnerText}" text-anchor="middle" font-family="${fontStack}" font-size="24" font-weight="900">${safeWinner}</text>
+  <rect x="696" y="${winnerBadgeY}" width="292" height="68" rx="34" fill="${winnerBg}"/>
+  <text x="842" y="${winnerBadgeY + 43}" fill="${winnerText}" text-anchor="middle" font-family="${fontStack}" font-size="24" font-weight="900">${safeWinner}</text>
   
-  <text x="92" y="${footerY}" fill="${textSubColor}" font-family="${fontStack}" font-size="24">Generated by AceTrack</text>
+  <text x="92" y="${footerY}" fill="${textSubColor}" font-family="${fontStack}" font-size="${isSquare ? 22 : 24}">Generated by AceTrack</text>
   
   <!-- Add Sticker overlay if selected -->
   ${stickerSvg}
