@@ -204,7 +204,8 @@ export function AiCompanionChat({
       </header>
 
       <div className="coach-chat-layout">
-        <aside className="coach-builder-card">
+        <div className="coach-sidebar-stack">
+          <aside className="coach-builder-card">
           <button
             type="button"
             className="coach-builder-toggle"
@@ -261,9 +262,10 @@ export function AiCompanionChat({
               </button>
             </div>
           )}
-        </aside>
+          </aside>
 
-        <CoachingTipsCard />
+          <CoachingTipsCard />
+        </div>
 
         <div className="coach-chat-main">
           <div className="coach-starter-row" role="list" aria-label="Quick prompts">
