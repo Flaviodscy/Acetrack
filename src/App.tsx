@@ -2613,6 +2613,7 @@ export default function App() {
         {screen === "profile" && (
           <ProfileScreen
             accountStatus={accountStatus}
+            billingEnabled={Boolean(featureFlags.paidPlansEnabled)}
             canInstall={pwa.canInstall}
             defaultPlan={featureFlags.defaultPlan}
             isAdmin={isAdmin}
@@ -5621,6 +5622,7 @@ function SocialScreen({
 
 function ProfileScreen({
   accountStatus,
+  billingEnabled,
   canInstall,
   defaultPlan,
   isAdmin,
@@ -5636,6 +5638,7 @@ function ProfileScreen({
   onSaveProfile
 }: {
   accountStatus: string;
+  billingEnabled: boolean;
   canInstall?: boolean;
   defaultPlan: PlanTier;
   isAdmin: boolean;
@@ -5934,13 +5937,15 @@ function ProfileScreen({
         </article>
       )}
 
-      <ProUpgradeCard
-        currentPlan={profile.plan ?? defaultPlan}
-        email={userEmail}
-        isAdmin={isAdmin}
-        userId={userId}
-        onAction={onAction}
-      />
+      {billingEnabled && (
+        <ProUpgradeCard
+          currentPlan={profile.plan ?? defaultPlan}
+          email={userEmail}
+          isAdmin={isAdmin}
+          userId={userId}
+          onAction={onAction}
+        />
+      )}
 
       <div className="level-row">
         <div><span>Ace Level</span><strong>{profile.level}</strong></div>
@@ -6754,10 +6759,19 @@ function AdminScreen({
     setBannerDraft(featureFlags.announcementBanner || "");
   }, [featureFlags.announcementBanner]);
 
-  async function toggleFlag(key: "aiCamera" | "aiAutoScore" | "liveFeedUrl" | "aiCoach" | "social" | "watchRemote" | "shareCards" | "voiceScoring") {
+  async function toggleFlag(key: "aiCamera" | "aiAutoScore" | "liveFeedUrl" | "aiCoach" | "social" | "watchRemote" | "shareCards" | "voiceScoring" | "paidPlansEnabled") {
     setSavingFlags(true);
     try {
-      await onSaveFeatureFlags({ ...featureFlags, [key]: !featureFlags[key] });
+      const nextValue = !featureFlags[key];
+      const patch: Partial<AppFeatureFlags> = { [key]: nextValue };
+      if (key === "paidPlansEnabled") {
+        // Flipping billing OFF makes everything free (elite); flipping ON sets unassigned users to free tier while Super Admin stays free forever
+        patch.defaultPlan = nextValue ? "free" : "elite";
+      }
+      await onSaveFeatureFlags({ ...featureFlags, ...patch });
+      if (key === "paidPlansEnabled") {
+        onAction(nextValue ? "Pro Billing ON · Your Admin account stays free forever" : "Pro Billing OFF · App is 100% free for everyone");
+      }
     } finally {
       setSavingFlags(false);
     }
@@ -6993,7 +7007,8 @@ function AdminScreen({
               ["social", "Social & Nearby GPS", "Friends, challenges, GPS & tennis courts"],
               ["watchRemote", "Apple Watch Remote", "Wrist scoring remote & watch simulator"],
               ["shareCards", "Share Cards & Clips", "Match posters & highlight replay clips"],
-              ["voiceScoring", "Voice Umpire & Mic", "Hands-free voice commands & audio calls"]
+              ["voiceScoring", "Voice Umpire & Mic", "Hands-free voice commands & audio calls"],
+              ["paidPlansEnabled", "Pro Billing & Paywall", "OFF = 100% free for everyone · ON = show Stripe upgrade card (your Admin stays free)"]
             ] as const
           ).map(([key, label, desc]) => {
             const enabled = Boolean(featureFlags[key]);

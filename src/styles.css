@@ -20205,10 +20205,11 @@ a,
 /* === MOBILE BOTTOM NAV CENTERING & COURT SEARCH INPUT WIDTH === */
 @media (max-width: 1023px) {
   .bottom-nav {
-    left: 0 !important;
-    right: 0 !important;
+    left: 12px !important;
+    right: 12px !important;
     transform: none !important;
-    width: min(calc(100vw - 24px), 420px) !important;
+    width: auto !important;
+    max-width: 420px !important;
     margin: 0 auto !important;
   }
 }

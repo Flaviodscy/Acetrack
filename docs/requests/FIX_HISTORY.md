@@ -51,3 +51,6 @@
   - Added `src/backend/flexLadderRepository.ts` and `src/components/FlexLadderSection.tsx` inside Social → `Hits` for monthly NTRP box leagues by city.
 - **Track 4 (Stripe Pro Checkout):**
   - Added zero-dependency `api/stripe-checkout.js`, `src/components/ProUpgradeCard.tsx` in Profile, and `docs/STRIPE_SETUP.md`.
+- **Admin Pro Billing On/Off Switch & Final Production Polish:**
+  - Added `paidPlansEnabled: false` (default OFF, `defaultPlan: "elite"`) in `src/backend/featureFlagsRepository.ts` and `AdminScreen` so the app stays 100% free until toggled ON; Super Admin stays free forever.
+  - Added `Cache-Control: no-cache` header for `/sw.js` in `vercel.json`, added `.playwright-cli/` to `.gitignore`, and tightened mobile `.bottom-nav` symmetry (`12px` left/right).

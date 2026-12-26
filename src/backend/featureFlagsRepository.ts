@@ -10,6 +10,7 @@ export type AppFeatureFlags = {
   watchRemote: boolean;
   shareCards: boolean;
   voiceScoring: boolean;
+  paidPlansEnabled: boolean;
   defaultPlan: PlanTier;
   announcementBanner: string;
   updatedAt?: string;
@@ -25,6 +26,7 @@ export const DEFAULT_FEATURE_FLAGS: AppFeatureFlags = {
   watchRemote: true,
   shareCards: true,
   voiceScoring: true,
+  paidPlansEnabled: false,
   defaultPlan: "elite",
   announcementBanner: ""
 };

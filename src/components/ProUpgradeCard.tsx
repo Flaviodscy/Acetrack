@@ -17,7 +17,7 @@ export function ProUpgradeCard({
   onAction
 }: {
   currentPlan: PlanTier;
-  email?: string;
+  email?: string | null;
   isAdmin: boolean;
   userId?: string;
   onAction: (message: string) => void;
@@ -63,7 +63,7 @@ export function ProUpgradeCard({
       <div className="pro-upgrade-head">
         <div>
           <p className="eyebrow">AceTrack Membership</p>
-          <h2>{isPaid ? `Active: ${isAdmin ? "Super Admin" : currentPlan.toUpperCase()}` : "Upgrade to AceTrack Pro"}</h2>
+          <h2>{isAdmin ? "Super Admin · Free Forever" : isPaid ? `Active: ${currentPlan.toUpperCase()}` : "Upgrade to AceTrack Pro"}</h2>
         </div>
         <span className="pro-upgrade-badge">
           <Sparkles size={14} /> {isPaid ? "Unlocked" : "Pro · Elite"}

@@ -11,3 +11,5 @@ coverage
 .build/
 .vercel
 .env*
+
+.playwright-cli/
