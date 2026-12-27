@@ -54,3 +54,11 @@
 - **Admin Pro Billing On/Off Switch & Final Production Polish:**
   - Added `paidPlansEnabled: false` (default OFF, `defaultPlan: "elite"`) in `src/backend/featureFlagsRepository.ts` and `AdminScreen` so the app stays 100% free until toggled ON; Super Admin stays free forever.
   - Added `Cache-Control: no-cache` header for `/sw.js` in `vercel.json`, added `.playwright-cli/` to `.gitignore`, and tightened mobile `.bottom-nav` symmetry (`12px` left/right).
+
+## First-Time Onboarding Intro & Quick Setup
+- Created `src/components/OnboardingIntroModal.tsx` with a 4-step interactive walkthrough shown automatically once on first sign-in / guest session (`acetrack:onboarding-seen:v1`):
+  1. **1-Tap Courtside Scoring** (point entry, retro-tagging, 1st-serve tracking, offline mode).
+  2. **High Tripod AI Camera & 2nd-Phone / Watch Remote** (3-step mount + 6-digit pair code setup).
+  3. **Courts, Open Hits & City Flex Ladders** (indoor/outdoor search, weather, check-ins, box leagues).
+  4. **15-Second Quick Setup** (interactive Name, City/Club, NTRP Skill Level, and Play Style saved directly to Profile).
+- Added replayable `?` Quick Start Guide button in Home top bar and **How AceTrack Works & Setup** card in Profile.

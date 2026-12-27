@@ -16,6 +16,7 @@ import {
   Flame,
   Gauge,
   Heart,
+  HelpCircle,
   Home,
   Link2,
   Lock,
@@ -87,6 +88,10 @@ import { CareerAnalyticsPanel } from "./components/CareerAnalyticsPanel";
 import { OpenMatchesBoard, type OpenMatchPrefill } from "./components/OpenMatchesBoard";
 import { FlexLadderSection } from "./components/FlexLadderSection";
 import { ProUpgradeCard } from "./components/ProUpgradeCard";
+import {
+  hasCompletedOnboarding,
+  OnboardingIntroModal
+} from "./components/OnboardingIntroModal";
 import {
   createFlexLadder,
   subscribeToFlexLadders,
@@ -481,7 +486,26 @@ export default function App() {
     if (typeof window === "undefined") return undefined;
     return new URLSearchParams(window.location.search).get("join")?.trim() || undefined;
   });
+  const [showOnboarding, setShowOnboarding] = useState(false);
+  const onboardingCheckedRef = useRef(false);
   const pwa = usePwaStatus();
+
+  useEffect(() => {
+    if (
+      authPhase !== "signed-in" ||
+      onboardingCheckedRef.current ||
+      activeRemoteParams ||
+      autoPairingCode ||
+      watchId ||
+      emailAction
+    ) {
+      return;
+    }
+    onboardingCheckedRef.current = true;
+    if (!hasCompletedOnboarding()) {
+      setShowOnboarding(true);
+    }
+  }, [activeRemoteParams, authPhase, autoPairingCode, emailAction, watchId]);
 
   // Initialize screen from deep-link pathname & sync browser history (Back/Forward/Refresh)
   useEffect(() => {
@@ -2353,7 +2377,23 @@ export default function App() {
               await handleRefreshVerification().catch(() => undefined);
             }}
           />
-          {appMessage && <div className="toast">{appMessage}</div>}
+          {showOnboarding && (
+          <OnboardingIntroModal
+            profile={displayProfile}
+            onClose={() => setShowOnboarding(false)}
+            onCompleteSetup={async (patch) => {
+              const nextProfile = normalizeProfileDraft({
+                ...profile,
+                ...(patch.name ? { name: patch.name } : {}),
+                ...(patch.location ? { location: patch.location } : {}),
+                ...(patch.skillLevel ? { skillLevel: patch.skillLevel } : {}),
+                ...(patch.playStyle ? { playStyle: patch.playStyle } : {})
+              });
+              await persistProfile(nextProfile, "Setup complete · Ready to play!");
+            }}
+          />
+        )}
+        {appMessage && <div className="toast">{appMessage}</div>}
         </div>
       </main>
     );
@@ -2413,7 +2453,23 @@ export default function App() {
               onClose={() => setTripodModalMode(undefined)}
             />
           )}
-          {appMessage && <div className="toast">{appMessage}</div>}
+          {showOnboarding && (
+          <OnboardingIntroModal
+            profile={displayProfile}
+            onClose={() => setShowOnboarding(false)}
+            onCompleteSetup={async (patch) => {
+              const nextProfile = normalizeProfileDraft({
+                ...profile,
+                ...(patch.name ? { name: patch.name } : {}),
+                ...(patch.location ? { location: patch.location } : {}),
+                ...(patch.skillLevel ? { skillLevel: patch.skillLevel } : {}),
+                ...(patch.playStyle ? { playStyle: patch.playStyle } : {})
+              });
+              await persistProfile(nextProfile, "Setup complete · Ready to play!");
+            }}
+          />
+        )}
+        {appMessage && <div className="toast">{appMessage}</div>}
         </div>
       </main>
     );
@@ -2449,6 +2505,7 @@ export default function App() {
             onDismissChallenge={dismissIncomingAction}
             onNavigate={setScreen}
             onOpenAiCamera={openLiveWithAiCamera}
+            onOpenGuide={() => setShowOnboarding(true)}
             onOpenPairRemote={() => setTripodModalMode("join")}
             onResumeMatch={() => setScreen("live")}
             onEndActiveMatch={() => finalizeEndMatch("Match ended")}
@@ -2626,6 +2683,7 @@ export default function App() {
             onAction={showMessage}
             onInstallApp={pwa.promptInstall}
             onNavigate={setScreen}
+            onOpenGuide={() => setShowOnboarding(true)}
             onSaveProfile={async (nextProfile) => {
               await persistProfile(nextProfile, "Profile saved");
             }}
@@ -2668,6 +2726,22 @@ export default function App() {
           />
         )}
         {screen !== "live" && <BottomNav active={screen} featureFlags={effectiveFlags} isAdmin={isAdmin} onNavigate={setScreen} />}
+        {showOnboarding && (
+          <OnboardingIntroModal
+            profile={displayProfile}
+            onClose={() => setShowOnboarding(false)}
+            onCompleteSetup={async (patch) => {
+              const nextProfile = normalizeProfileDraft({
+                ...profile,
+                ...(patch.name ? { name: patch.name } : {}),
+                ...(patch.location ? { location: patch.location } : {}),
+                ...(patch.skillLevel ? { skillLevel: patch.skillLevel } : {}),
+                ...(patch.playStyle ? { playStyle: patch.playStyle } : {})
+              });
+              await persistProfile(nextProfile, "Setup complete · Ready to play!");
+            }}
+          />
+        )}
         {appMessage && <div className="toast">{appMessage}</div>}
         {showWatchSimulator && (
           <AppleWatchSimulator
@@ -2719,6 +2793,7 @@ function HomeScreen({
   onDismissChallenge,
   onNavigate,
   onOpenAiCamera,
+  onOpenGuide,
   onOpenPairRemote,
   onResumeMatch,
   onEndActiveMatch,
@@ -2737,6 +2812,7 @@ function HomeScreen({
   onDismissChallenge: (action: SocialAction) => void | Promise<void>;
   onNavigate: (screen: Screen) => void;
   onOpenAiCamera: () => void;
+  onOpenGuide: () => void;
   onOpenPairRemote: () => void;
   onResumeMatch?: () => void;
   onEndActiveMatch?: () => void;
@@ -2753,13 +2829,23 @@ function HomeScreen({
           <h1>Play smarter. Every point counts.</h1>
           <p className="hero-copy">Connect, compete, and improve your game.</p>
         </div>
-        <button
-          className="icon-button"
-          aria-label="Notifications"
-          onClick={() => onAction(incomingChallenges.length ? `${incomingChallenges.length} pending challenge${incomingChallenges.length === 1 ? "" : "s"}` : "No new notifications")}
-        >
-          <Bell size={21} />
-        </button>
+        <div className="topbar-actions">
+          <button
+            className="icon-button"
+            aria-label="How AceTrack works"
+            title="Quick Start Guide"
+            onClick={onOpenGuide}
+          >
+            <HelpCircle size={20} />
+          </button>
+          <button
+            className="icon-button"
+            aria-label="Notifications"
+            onClick={() => onAction(incomingChallenges.length ? `${incomingChallenges.length} pending challenge${incomingChallenges.length === 1 ? "" : "s"}` : "No new notifications")}
+          >
+            <Bell size={21} />
+          </button>
+        </div>
       </header>
 
       {hasActiveLiveMatch && onResumeMatch && (
@@ -5635,6 +5721,7 @@ function ProfileScreen({
   onAction,
   onInstallApp,
   onNavigate,
+  onOpenGuide,
   onSaveProfile
 }: {
   accountStatus: string;
@@ -5651,6 +5738,7 @@ function ProfileScreen({
   onAction: (message: string) => void;
   onInstallApp?: () => Promise<boolean>;
   onNavigate: (screen: Screen) => void;
+  onOpenGuide?: () => void;
   onSaveProfile: (profile: UserProfile) => Promise<void> | void;
 }) {
   const [isEditing, setIsEditing] = useState(false);
@@ -5916,6 +6004,17 @@ function ProfileScreen({
         </div>
         <button onClick={() => onNavigate("account")}>Manage</button>
       </article>
+
+      {onOpenGuide && (
+        <article className="account-card guide-replay-card">
+          <div>
+            <p className="eyebrow">Getting Started</p>
+            <strong>How AceTrack Works &amp; Setup</strong>
+            <span>Replay the 4-step scoring, tripod camera &amp; court finder walkthrough.</span>
+          </div>
+          <button type="button" onClick={onOpenGuide}>Open Guide</button>
+        </article>
+      )}
 
       {canInstall && onInstallApp && (
         <article className="account-card pwa-install-card">

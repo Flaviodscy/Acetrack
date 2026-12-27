@@ -11,3 +11,4 @@ This folder tracks every user request, bug report, and feature addition for **Ac
 
 | 5 | Competitive Leapfrog: NTRP Skill Level, Open Matches ("Post a Hit"), Court Live Check-Ins, Career & H2H Analytics, and String Health Tracker | Done & Deployed | See [FIX_HISTORY.md](./FIX_HISTORY.md#competitive-leapfrog-features) |
 | 6 | Full 4-Track Roadmap: Live Firestore Rules & Sync + Deep-Link Join + `.ics` Calendar, Offline PWA Service Worker, TV Score Bug Filter + City Flex Ladders, Stripe Pro Checkout | Done & Deployed | See [FIX_HISTORY.md](./FIX_HISTORY.md#tracks-1-4-full-launch-upgrade) |
+| 7 | First-Time Onboarding Intro & 15-Second Quick Setup Walkthrough (with Replay Guide on Home & Profile) | Done & Deployed | See [FIX_HISTORY.md](./FIX_HISTORY.md#first-time-onboarding-intro--quick-setup) |
