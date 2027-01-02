@@ -22971,3 +22971,902 @@ a,
     grid-column: 2;
   }
 }
+
+
+/* ==========================================================================
+   HOME SCREEN VISUAL REDESIGN PASS (SCOPED STRICTLY TO .home-screen)
+   1. Single dominant focal hierarchy (Win Rate % hero stage + Start Match CTA)
+   2. Strict 8-point spacing grid (0, 8, 16, 24, 32, 40, 48, 64, 104px only)
+   3. Strict 4-size type scale (48px, 24px, 16px, 12px)
+   4. Full-bleed edge-to-edge court hero
+   5. Layered Apple Liquid Glass panels
+   6. Ambient late-afternoon directional golden-hour light + subtle vignette
+   ========================================================================== */
+
+.phone-frame:has(.home-screen) > .court-lines {
+  opacity: 0 !important;
+}
+
+.phone-frame .screen.content.home-screen,
+.phone-frame:not(.is-live) .screen.content.home-screen {
+  position: relative !important;
+  isolation: isolate !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 16px !important;
+  row-gap: 16px !important;
+  column-gap: 16px !important;
+  padding: 24px 16px 104px !important;
+  margin: 0 !important;
+  width: 100% !important;
+  max-width: none !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
+  overflow-x: clip !important;
+  background: #f5f7ee !important;
+}
+
+/* 4. Full-bleed edge-to-edge tennis court hero surface */
+.phone-frame .screen.content.home-screen::before {
+  content: "" !important;
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  height: 368px !important;
+  z-index: -2 !important;
+  border-radius: 0 0 32px 32px !important;
+  background-color: #132817 !important;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 368' fill='none'%3E%3Crect x='24' y='24' width='372' height='320' stroke='%23ffffff' stroke-opacity='0.12' stroke-width='1.5'/%3E%3Cline x1='64' y1='24' x2='64' y2='344' stroke='%23ffffff' stroke-opacity='0.09' stroke-width='1.2'/%3E%3Cline x1='356' y1='24' x2='356' y2='344' stroke='%23ffffff' stroke-opacity='0.09' stroke-width='1.2'/%3E%3Cline x1='24' y1='184' x2='396' y2='184' stroke='%23cdea5f' stroke-opacity='0.26' stroke-width='1.5' stroke-dasharray='6 6'/%3E%3Cline x1='64' y1='104' x2='356' y2='104' stroke='%23ffffff' stroke-opacity='0.09' stroke-width='1.2'/%3E%3Cline x1='64' y1='264' x2='356' y2='264' stroke='%23ffffff' stroke-opacity='0.08' stroke-width='1.2'/%3E%3Cline x1='210' y1='104' x2='210' y2='264' stroke='%23ffffff' stroke-opacity='0.09' stroke-width='1.2'/%3E%3C/svg%3E"),
+    linear-gradient(158deg, #1d4024 0%, #132a18 52%, #0c1b0f 100%) !important;
+  background-size: cover, 100% 100% !important;
+  background-position: center top, center !important;
+  box-shadow: 0 24px 48px rgba(12, 27, 15, 0.24) !important;
+}
+
+/* 6. Ambient late-afternoon directional golden-hour court light + gentle vignette */
+.phone-frame .screen.content.home-screen::after {
+  content: "" !important;
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  height: 368px !important;
+  z-index: -1 !important;
+  border-radius: 0 0 32px 32px !important;
+  pointer-events: none !important;
+  background:
+    radial-gradient(ellipse 76% 62% at 94% 2%, rgba(255, 212, 128, 0.4) 0%, rgba(205, 234, 95, 0.16) 36%, transparent 72%),
+    radial-gradient(ellipse 70% 62% at 4% 98%, rgba(5, 13, 6, 0.54) 0%, transparent 66%) !important;
+}
+
+/* Expand hero backdrop gracefully when a paused live match banner is present */
+.phone-frame .screen.content.home-screen:has(> .resume-live-banner)::before,
+.phone-frame .screen.content.home-screen:has(> .resume-live-banner)::after {
+  height: 520px !important;
+}
+
+/* Global 8-pt spacing & 4-size type scale normalization inside .home-screen */
+.phone-frame .screen.content.home-screen,
+.phone-frame .screen.content.home-screen * {
+  box-sizing: border-box;
+}
+
+.phone-frame .screen.content.home-screen * {
+  margin: 0 !important;
+}
+
+/* Default body text token: 16px */
+.phone-frame .screen.content.home-screen,
+.phone-frame .screen.content.home-screen p,
+.phone-frame .screen.content.home-screen li,
+.phone-frame .screen.content.home-screen strong,
+.phone-frame .screen.content.home-screen button,
+.phone-frame .screen.content.home-screen a,
+.phone-frame .screen.content.home-screen input {
+  font-size: 16px !important;
+  line-height: 1.4 !important;
+}
+
+/* 1. Visual Hierarchy Ordering */
+.phone-frame .screen.content.home-screen > .topbar {
+  order: 1 !important;
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  align-items: flex-start !important;
+  justify-content: space-between !important;
+  gap: 16px !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  position: static !important;
+  width: 100% !important;
+  min-height: 0 !important;
+  height: auto !important;
+}
+
+.phone-frame .screen.content.home-screen > .topbar > div:first-child {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  padding: 0 !important;
+}
+
+.phone-frame .screen.content.home-screen > .topbar .eyebrow {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 0 !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.08em !important;
+  text-transform: uppercase !important;
+  color: #dcf77c !important;
+}
+
+.phone-frame .screen.content.home-screen > .topbar .status-dot {
+  width: 8px !important;
+  height: 8px !important;
+  padding: 0 !important;
+  border-radius: 999px !important;
+  background: #cdea5f !important;
+  box-shadow: 0 0 12px rgba(205, 234, 95, 0.9) !important;
+}
+
+.phone-frame .screen.content.home-screen > .topbar h1 {
+  font-size: 24px !important;
+  font-weight: 800 !important;
+  line-height: 1.2 !important;
+  letter-spacing: -0.02em !important;
+  color: #ffffff !important;
+  max-width: 16ch !important;
+}
+
+.phone-frame .screen.content.home-screen > .topbar .hero-copy {
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  line-height: 1.4 !important;
+  color: rgba(244, 250, 236, 0.82) !important;
+}
+
+.phone-frame .screen.content.home-screen > .topbar .topbar-actions {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 0 !important;
+  flex-shrink: 0 !important;
+}
+
+/* 5. Layered Liquid Glass icon buttons over hero */
+.phone-frame .screen.content.home-screen > .topbar .icon-button {
+  width: 48px !important;
+  height: 48px !important;
+  min-width: 48px !important;
+  min-height: 48px !important;
+  padding: 0 !important;
+  border-radius: 999px !important;
+  display: grid !important;
+  place-items: center !important;
+  color: #ffffff !important;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.08)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.34) !important;
+  backdrop-filter: blur(20px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(180%) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 8px 24px rgba(8, 18, 8, 0.24) !important;
+}
+
+/* Paused live match banner (if active) */
+.phone-frame .screen.content.home-screen > .resume-live-banner {
+  order: 2 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 16px !important;
+  padding: 16px !important;
+  border-radius: 24px !important;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.08)) !important;
+  border: 1px solid rgba(205, 234, 95, 0.48) !important;
+  backdrop-filter: blur(22px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(180%) !important;
+  color: #ffffff !important;
+}
+
+.phone-frame .screen.content.home-screen > .resume-live-banner .resume-live-copy {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+  padding: 0 !important;
+}
+
+.phone-frame .screen.content.home-screen > .resume-live-banner .eyebrow {
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  color: #dcf77c !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 0 !important;
+}
+
+.phone-frame .screen.content.home-screen > .resume-live-banner .resume-live-actions {
+  display: flex !important;
+  gap: 8px !important;
+  padding: 0 !important;
+  flex-wrap: wrap !important;
+}
+
+.phone-frame .screen.content.home-screen > .resume-live-banner button {
+  min-height: 48px !important;
+  padding: 0 16px !important;
+}
+
+/* 1 + 5. DOMINANT HERO ELEMENT: Player Win Rate % floating in Liquid Glass */
+.phone-frame .screen.content.home-screen > .progress-card {
+  order: 3 !important;
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) !important;
+  align-items: center !important;
+  gap: 16px !important;
+  row-gap: 16px !important;
+  column-gap: 16px !important;
+  padding: 24px 16px !important;
+  border-radius: 24px !important;
+  background: linear-gradient(148deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.07) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.32) !important;
+  backdrop-filter: blur(24px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(180%) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.44),
+    0 24px 48px rgba(7, 16, 8, 0.32) !important;
+}
+
+.phone-frame .screen.content.home-screen > .progress-card .metric {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 8px !important;
+  padding: 8px 0 !important;
+  text-align: center !important;
+  overflow: visible !important;
+}
+
+.phone-frame .screen.content.home-screen > .progress-card .metric strong {
+  font-size: 24px !important;
+  font-weight: 800 !important;
+  line-height: 1.15 !important;
+  color: #ffffff !important;
+}
+
+.phone-frame .screen.content.home-screen > .progress-card .metric span {
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  line-height: 1.4 !important;
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+  white-space: normal !important;
+  color: rgba(244, 250, 236, 0.84) !important;
+}
+
+/* THE SINGLE DOMINANT NUMBER ON THE SCREEN: 48px */
+.phone-frame .screen.content.home-screen > .progress-card .progress-ring {
+  width: 136px !important;
+  height: 136px !important;
+  padding: 0 !important;
+  border-radius: 999px !important;
+  display: grid !important;
+  place-items: center !important;
+  background: conic-gradient(#cdea5f var(--progress, 0%), rgba(255, 255, 255, 0.18) 0) !important;
+  box-shadow: 0 0 32px rgba(205, 234, 95, 0.28) !important;
+  position: relative !important;
+}
+
+.phone-frame .screen.content.home-screen > .progress-card .progress-ring::before {
+  content: "" !important;
+  position: absolute !important;
+  inset: 8px !important;
+  border-radius: 999px !important;
+  background: linear-gradient(155deg, rgba(22, 48, 28, 0.94), rgba(11, 24, 14, 0.98)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2) !important;
+}
+
+.phone-frame .screen.content.home-screen > .progress-card .progress-ring span {
+  position: relative !important;
+  z-index: 1 !important;
+  width: auto !important;
+  height: auto !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  font-size: 48px !important;
+  font-weight: 800 !important;
+  line-height: 1 !important;
+  letter-spacing: -0.04em !important;
+  color: #ffffff !important;
+  text-shadow: 0 2px 16px rgba(205, 234, 95, 0.22) !important;
+}
+
+/* Demoted section label cleanly on warm chalk below the sunlit hero */
+.phone-frame .screen.content.home-screen > .section-title {
+  order: 4 !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.08em !important;
+  text-transform: uppercase !important;
+  color: #3e4d33 !important;
+  padding: 16px 0 0 !important;
+}
+
+/* 5. Layered Liquid Glass Action Grid bridging the hero horizon */
+.phone-frame .screen.content.home-screen > .start-grid {
+  order: 5 !important;
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 16px !important;
+  row-gap: 16px !important;
+  column-gap: 16px !important;
+  padding: 0 !important;
+}
+
+/* Secondary 4 tool cards: crisp frosted Apple Liquid Glass */
+.phone-frame .screen.content.home-screen > .start-grid > .info-card,
+.phone-frame .screen.content.home-screen > .start-grid > .info-card:nth-child(5),
+.phone-frame .screen.content.home-screen > .start-grid > .info-card:last-child:not(:first-child) {
+  grid-column: span 1 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  justify-content: flex-start !important;
+  gap: 8px !important;
+  row-gap: 8px !important;
+  column-gap: 8px !important;
+  min-height: 128px !important;
+  padding: 16px !important;
+  border-radius: 24px !important;
+  text-align: left !important;
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.92), rgba(248, 250, 239, 0.78)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.96) !important;
+  backdrop-filter: blur(22px) saturate(170%) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(170%) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 16px 32px rgba(14, 28, 16, 0.08) !important;
+}
+
+/* Primary CTA ("Start Match") spans full width with brand electric lime glass */
+.phone-frame .screen.content.home-screen > .start-grid > .info-card:first-child {
+  grid-column: 1 / -1 !important;
+  display: grid !important;
+  grid-template-columns: 48px minmax(0, 1fr) 24px !important;
+  grid-template-rows: auto auto !important;
+  align-items: center !important;
+  row-gap: 0 !important;
+  column-gap: 16px !important;
+  min-height: 80px !important;
+  padding: 16px 24px !important;
+  background: linear-gradient(135deg, #daf56e 0%, #c1e447 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.76) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    0 16px 32px rgba(13, 28, 15, 0.22) !important;
+}
+
+.phone-frame .screen.content.home-screen > .start-grid > .info-card > .icon-orb {
+  width: 48px !important;
+  height: 48px !important;
+  min-width: 48px !important;
+  min-height: 48px !important;
+  padding: 0 !important;
+  border-radius: 16px !important;
+  display: grid !important;
+  place-items: center !important;
+  background: rgba(22, 34, 10, 0.08) !important;
+  color: #16220a !important;
+  flex-shrink: 0 !important;
+}
+
+.phone-frame .screen.content.home-screen > .start-grid > .info-card:not(:first-child) > .icon-orb {
+  margin-bottom: 8px !important;
+}
+
+.phone-frame .screen.content.home-screen > .start-grid > .info-card:not(:first-child) > * {
+  align-self: flex-start !important;
+  justify-self: start !important;
+  text-align: left !important;
+}
+
+.phone-frame .screen.content.home-screen > .start-grid > .info-card > .icon-orb svg {
+  display: block !important;
+  color: #16220a !important;
+}
+
+.phone-frame .screen.content.home-screen > .start-grid > .info-card:first-child > .icon-orb {
+  grid-column: 1 !important;
+  grid-row: 1 / 3 !important;
+  background: rgba(22, 34, 10, 0.14) !important;
+}
+
+/* InfoCard DOM order: span:nth-of-type(2) is title ("Start Match"), strong is caption ("Begin scoring") */
+.phone-frame .screen.content.home-screen > .start-grid > .info-card > span:nth-of-type(2) {
+  font-size: 16px !important;
+  font-weight: 800 !important;
+  line-height: 1.25 !important;
+  color: #16220a !important;
+  padding: 0 !important;
+}
+
+.phone-frame .screen.content.home-screen > .start-grid > .info-card > strong {
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  line-height: 1.35 !important;
+  color: #3e4d33 !important;
+  padding: 0 !important;
+}
+
+.phone-frame .screen.content.home-screen > .start-grid > .info-card:first-child > span:nth-of-type(2) {
+  grid-column: 2 !important;
+  grid-row: 1 !important;
+  align-self: end !important;
+}
+
+.phone-frame .screen.content.home-screen > .start-grid > .info-card:first-child > strong {
+  grid-column: 2 !important;
+  grid-row: 2 !important;
+  align-self: start !important;
+  color: #24360f !important;
+}
+
+.phone-frame .screen.content.home-screen > .start-grid > .info-card:not(:first-child) > svg:last-child {
+  display: none !important;
+}
+
+.phone-frame .screen.content.home-screen > .start-grid > .info-card:first-child > svg:last-child {
+  grid-column: 3 !important;
+  grid-row: 1 / 3 !important;
+  display: block !important;
+  justify-self: end !important;
+  color: #16220a !important;
+  flex-shrink: 0 !important;
+}
+
+/* Secondary Feed Cards: Quiet, stepped-down frosted light glass on strict 8pt grid */
+.phone-frame .screen.content.home-screen > .challenge-card { order: 6 !important; }
+.phone-frame .screen.content.home-screen > .recent-match-card { order: 7 !important; }
+.phone-frame .screen.content.home-screen > .coach-card { order: 8 !important; }
+.phone-frame .screen.content.home-screen > .court-weather-card { order: 9 !important; }
+.phone-frame .screen.content.home-screen > .pro-live-card { order: 10 !important; }
+.phone-frame .screen.content.home-screen > .pro-rankings-card { order: 11 !important; }
+.phone-frame .screen.content.home-screen > .tennis-news-card { order: 12 !important; }
+
+.phone-frame .screen.content.home-screen > .challenge-card,
+.phone-frame .screen.content.home-screen > .recent-match-card,
+.phone-frame .screen.content.home-screen > .coach-card,
+.phone-frame .screen.content.home-screen > .court-weather-card,
+.phone-frame .screen.content.home-screen > .pro-live-card,
+.phone-frame .screen.content.home-screen > .pro-rankings-card,
+.phone-frame .screen.content.home-screen > .tennis-news-card {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 16px !important;
+  row-gap: 16px !important;
+  column-gap: 16px !important;
+  padding: 24px 16px !important;
+  border-radius: 24px !important;
+  background: rgba(255, 255, 255, 0.88) !important;
+  border: 1px solid rgba(22, 34, 10, 0.08) !important;
+  backdrop-filter: blur(16px) !important;
+  -webkit-backdrop-filter: blur(16px) !important;
+  box-shadow: 0 8px 24px rgba(18, 32, 16, 0.05) !important;
+}
+
+.phone-frame .screen.content.home-screen .section-row,
+.phone-frame .screen.content.home-screen .court-weather-head,
+.phone-frame .screen.content.home-screen .pro-live-head,
+.phone-frame .screen.content.home-screen .pro-rankings-head {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 16px !important;
+  row-gap: 16px !important;
+  column-gap: 16px !important;
+  padding: 0 !important;
+}
+
+.phone-frame .screen.content.home-screen .section-row h2,
+.phone-frame .screen.content.home-screen .coach-card h2,
+.phone-frame .screen.content.home-screen .court-weather-title h2,
+.phone-frame .screen.content.home-screen .pro-live-title h2,
+.phone-frame .screen.content.home-screen .tennis-news-title-group h2,
+.phone-frame .screen.content.home-screen .court-weather-title strong,
+.phone-frame .screen.content.home-screen .pro-live-title strong {
+  font-size: 16px !important;
+  font-weight: 800 !important;
+  color: #16220a !important;
+}
+
+.phone-frame .screen.content.home-screen .section-row button {
+  min-height: 48px !important;
+  padding: 0 16px !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  border-radius: 999px !important;
+}
+
+/* Strictly normalize inner spacing & type scale for all Home sub-cards */
+.phone-frame .screen.content.home-screen .empty-state {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  gap: 16px !important;
+  padding: 24px 16px !important;
+  min-height: 0 !important;
+  border-radius: 16px !important;
+}
+
+.phone-frame .screen.content.home-screen .empty-state > span {
+  width: 48px !important;
+  height: 48px !important;
+  padding: 0 !important;
+  display: grid !important;
+  place-items: center !important;
+  border-radius: 16px !important;
+}
+
+.phone-frame .screen.content.home-screen .empty-state strong {
+  font-size: 16px !important;
+  font-weight: 700 !important;
+  color: #16220a !important;
+}
+
+.phone-frame .screen.content.home-screen .empty-state p {
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: #4b5743 !important;
+}
+
+.phone-frame .screen.content.home-screen .empty-state button {
+  min-height: 48px !important;
+  padding: 0 24px !important;
+  font-size: 16px !important;
+  font-weight: 700 !important;
+}
+
+.phone-frame .screen.content.home-screen .recent-match-grid,
+.phone-frame .screen.content.home-screen .coach-body,
+.phone-frame .screen.content.home-screen .coach-insight-list,
+.phone-frame .screen.content.home-screen .pro-live-list,
+.phone-frame .screen.content.home-screen .pro-rankings-list,
+.phone-frame .screen.content.home-screen .pro-h2h-form,
+.phone-frame .screen.content.home-screen .tennis-news-list {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 16px !important;
+  padding: 0 !important;
+}
+
+.phone-frame .screen.content.home-screen .mini-player,
+.phone-frame .screen.content.home-screen .coach-insight,
+.phone-frame .screen.content.home-screen .pro-live-item,
+.phone-frame .screen.content.home-screen .pro-ranking-row,
+.phone-frame .screen.content.home-screen .tennis-news-item {
+  display: flex !important;
+  align-items: center !important;
+  gap: 16px !important;
+  padding: 16px !important;
+  border-radius: 16px !important;
+}
+
+.phone-frame .screen.content.home-screen .pro-live-item {
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 8px !important;
+}
+
+.phone-frame .screen.content.home-screen .pro-live-meta,
+.phone-frame .screen.content.home-screen .pro-live-row,
+.phone-frame .screen.content.home-screen .pro-live-player,
+.phone-frame .screen.content.home-screen .pro-live-scores,
+.phone-frame .screen.content.home-screen .court-weather-title,
+.phone-frame .screen.content.home-screen .pro-live-title,
+.phone-frame .screen.content.home-screen .tennis-news-title-group,
+.phone-frame .screen.content.home-screen .pro-rankings-tabs,
+.phone-frame .screen.content.home-screen .pro-tour-toggle,
+.phone-frame .screen.content.home-screen .court-weather-main,
+.phone-frame .screen.content.home-screen .court-weather-metrics,
+.phone-frame .screen.content.home-screen .court-weather-badge,
+.phone-frame .screen.content.home-screen .court-weather-metric,
+.phone-frame .screen.content.home-screen .pro-h2h-inputs {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  row-gap: 8px !important;
+  column-gap: 8px !important;
+  padding: 0 !important;
+}
+
+.phone-frame .screen.content.home-screen .court-weather-main {
+  justify-content: space-between !important;
+  gap: 16px !important;
+  row-gap: 16px !important;
+  column-gap: 16px !important;
+}
+
+.phone-frame .screen.content.home-screen .court-weather-temp-block {
+  display: flex !important;
+  align-items: baseline !important;
+  gap: 8px !important;
+  padding: 0 !important;
+}
+
+.phone-frame .screen.content.home-screen .court-weather-temp {
+  font-size: 24px !important;
+  font-weight: 800 !important;
+  color: #16220a !important;
+}
+
+.phone-frame .screen.content.home-screen .court-weather-condition,
+.phone-frame .screen.content.home-screen .court-weather-badge,
+.phone-frame .screen.content.home-screen .court-weather-metric,
+.phone-frame .screen.content.home-screen .court-weather-fallback,
+.phone-frame .screen.content.home-screen .court-weather-muted,
+.phone-frame .screen.content.home-screen .pro-live-muted,
+.phone-frame .screen.content.home-screen .pro-live-meta,
+.phone-frame .screen.content.home-screen .pro-live-meta span,
+.phone-frame .screen.content.home-screen .pro-live-status,
+.phone-frame .screen.content.home-screen .pro-ranking-pos,
+.phone-frame .screen.content.home-screen .pro-ranking-pts,
+.phone-frame .screen.content.home-screen .coach-subtitle,
+.phone-frame .screen.content.home-screen .coach-pill,
+.phone-frame .screen.content.home-screen .coach-insight-copy p,
+.phone-frame .screen.content.home-screen .winner-mark,
+.phone-frame .screen.content.home-screen .mini-player span,
+.phone-frame .screen.content.home-screen .tennis-news-muted,
+.phone-frame .screen.content.home-screen .tennis-news-meta,
+.phone-frame .screen.content.home-screen .tennis-news-meta span,
+.phone-frame .screen.content.home-screen .tennis-news-source,
+.phone-frame .screen.content.home-screen .news-filter-chip,
+.phone-frame .screen.content.home-screen .court-weather-attribution,
+.phone-frame .screen.content.home-screen .court-weather-attribution a {
+  font-size: 12px !important;
+  line-height: 1.35 !important;
+}
+
+.phone-frame .screen.content.home-screen .court-weather-badge,
+.phone-frame .screen.content.home-screen .court-weather-metric,
+.phone-frame .screen.content.home-screen .court-weather-fallback,
+.phone-frame .screen.content.home-screen .coach-pill,
+.phone-frame .screen.content.home-screen .pro-score-cell {
+  padding: 8px !important;
+  border-radius: 8px !important;
+}
+
+.phone-frame .screen.content.home-screen .coach-icon {
+  width: 48px !important;
+  height: 48px !important;
+  padding: 0 !important;
+  display: grid !important;
+  place-items: center !important;
+}
+
+/* Accessibility: guarantee >= 48px tap targets on EVERY button & link in .home-screen */
+.phone-frame .screen.content.home-screen .court-weather-refresh {
+  width: 48px !important;
+  height: 48px !important;
+  min-width: 48px !important;
+  min-height: 48px !important;
+  padding: 0 !important;
+  border-radius: 999px !important;
+  display: grid !important;
+  place-items: center !important;
+}
+
+.phone-frame .screen.content.home-screen .news-filter-chip {
+  min-height: 48px !important;
+  min-width: 48px !important;
+  padding: 0 16px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  font-weight: 700 !important;
+}
+
+.phone-frame .screen.content.home-screen .court-weather-attribution {
+  padding: 0 !important;
+}
+
+.phone-frame .screen.content.home-screen .court-weather-attribution a {
+  display: inline-flex !important;
+  align-items: center !important;
+  min-height: 48px !important;
+  padding: 0 8px !important;
+  color: #3e4d33 !important;
+}
+
+.phone-frame .screen.content.home-screen .pro-h2h-inputs input {
+  min-height: 48px !important;
+  padding: 0 16px !important;
+}
+
+.phone-frame .screen.content.home-screen .pro-h2h-form button {
+  min-height: 48px !important;
+  padding: 0 24px !important;
+}
+
+.phone-frame .screen.content.home-screen .tennis-news-item a,
+.phone-frame .screen.content.home-screen a.tennis-news-item {
+  min-height: 48px !important;
+  padding: 16px !important;
+  gap: 8px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+}
+
+.phone-frame .screen.content.home-screen .tennis-news-filters {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 8px !important;
+  padding: 0 !important;
+}
+
+.phone-frame .screen.content.home-screen .tennis-news-source {
+  padding: 0 8px !important;
+}
+
+.phone-frame .screen.content.home-screen .tennis-news-headline {
+  gap: 8px !important;
+  row-gap: 8px !important;
+  column-gap: 8px !important;
+}
+
+.phone-frame .screen.content.home-screen .mini-score {
+  gap: 8px !important;
+  padding: 8px !important;
+}
+
+.phone-frame .screen.content.home-screen .mini-score span,
+.phone-frame .screen.content.home-screen .mini-score b,
+.phone-frame .screen.content.home-screen .mini-score strong {
+  font-size: 12px !important;
+  padding: 0 !important;
+}
+
+/* Tablet & Wide Responsive Polish (>= 720px) — keeps strict 8pt grid & 4 type sizes */
+@media (min-width: 720px) {
+  .phone-frame .screen.content.home-screen,
+  .phone-frame:not(.is-live) .screen.content.home-screen {
+    padding: 32px 32px 104px !important;
+    gap: 24px !important;
+    row-gap: 24px !important;
+    column-gap: 24px !important;
+  }
+
+  .phone-frame .screen.content.home-screen::before,
+  .phone-frame .screen.content.home-screen::after {
+    height: 360px !important;
+  }
+
+  .phone-frame .screen.content.home-screen:has(> .resume-live-banner)::before,
+  .phone-frame .screen.content.home-screen:has(> .resume-live-banner)::after {
+    height: 504px !important;
+  }
+
+  .phone-frame .screen.content.home-screen > .topbar h1 {
+    max-width: 28ch !important;
+  }
+
+  .phone-frame .screen.content.home-screen > .progress-card {
+    padding: 32px 24px !important;
+    gap: 24px !important;
+    row-gap: 24px !important;
+    column-gap: 24px !important;
+  }
+
+  .phone-frame .screen.content.home-screen > .start-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 16px !important;
+    row-gap: 16px !important;
+    column-gap: 16px !important;
+  }
+
+  .phone-frame .screen.content.home-screen > .start-grid > .info-card:first-child {
+    grid-column: 1 / -1 !important;
+  }
+
+  .phone-frame .screen.content.home-screen > .start-grid > .info-card:not(:first-child),
+  .phone-frame .screen.content.home-screen > .start-grid > .info-card:nth-child(5),
+  .phone-frame .screen.content.home-screen > .start-grid > .info-card:last-child:not(:first-child) {
+    grid-column: span 1 !important;
+  }
+}
+
+@media (min-width: 1024px) {
+  .phone-frame .screen.content.home-screen,
+  .phone-frame:not(.is-live) .screen.content.home-screen {
+    display: flex !important;
+    flex-direction: column !important;
+    padding: 32px 40px 64px !important;
+  }
+
+  .phone-frame .screen.content.home-screen > * {
+    grid-column: auto !important;
+    grid-row: auto !important;
+  }
+}
+
+/* Floating Frosted Liquid Glass Island Nav (removes solid bottom bar under menu) */
+@media (max-width: 1023px) {
+  .phone-frame:has(.home-screen):not(.is-live):not(.auth-frame) {
+    position: relative !important;
+  }
+
+  .phone-frame:has(.home-screen):not(.is-live):not(.auth-frame) > .bottom-nav {
+    position: absolute !important;
+    left: 50% !important;
+    right: auto !important;
+    top: auto !important;
+    bottom: max(16px, env(safe-area-inset-bottom, 16px)) !important;
+    transform: translateX(-50%) !important;
+    z-index: 40 !important;
+    width: min(calc(100% - 32px), 400px) !important;
+    max-width: 400px !important;
+    margin: 0 !important;
+    padding: 8px !important;
+    gap: 0 !important;
+    border-radius: 999px !important;
+    background: linear-gradient(
+      145deg,
+      rgba(255, 255, 255, 0.62) 0%,
+      rgba(245, 247, 238, 0.44) 100%
+    ) !important;
+    backdrop-filter: blur(24px) saturate(190%) !important;
+    -webkit-backdrop-filter: blur(24px) saturate(190%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.78) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.92),
+      0 16px 40px rgba(13, 28, 15, 0.16),
+      0 2px 8px rgba(13, 28, 15, 0.08) !important;
+  }
+
+  .phone-frame:has(.home-screen):not(.is-live):not(.auth-frame) > .bottom-nav button {
+    min-height: 48px !important;
+    padding: 8px 0 !important;
+    gap: 0 !important;
+    border-radius: 999px !important;
+    background: transparent !important;
+    color: #243319 !important;
+  }
+
+  .phone-frame:has(.home-screen):not(.is-live):not(.auth-frame) > .bottom-nav button.active {
+    background: rgba(205, 234, 95, 0.54) !important;
+    border: 1px solid rgba(255, 255, 255, 0.65) !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75) !important;
+    color: #16220a !important;
+  }
+
+  .phone-frame:has(.home-screen):not(.is-live):not(.auth-frame) > .bottom-nav button span {
+    font-size: 12px !important;
+    line-height: 1.2 !important;
+    font-weight: 700 !important;
+  }
+}
+
+@media (max-width: 1023px) and (prefers-reduced-transparency: reduce) {
+  .phone-frame:has(.home-screen):not(.is-live):not(.auth-frame) > .bottom-nav {
+    background: rgba(255, 255, 255, 0.96) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
