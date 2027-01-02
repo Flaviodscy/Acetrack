@@ -2,6 +2,78 @@
 // Configure STRIPE_SECRET_KEY, STRIPE_PRO_PRICE_ID (and optional STRIPE_ELITE_PRICE_ID)
 // in Vercel Project Settings -> Environment Variables.
 
+const PRODUCTION_ORIGIN = "https://acetrack-skln.vercel.app";
+const ALLOWED_ORIGINS = new Set([
+  "https://acetrack-skln.vercel.app",
+  "https://acetrack-flavio.firebaseapp.com",
+  "https://acetrack-flavio.web.app"
+]);
+const DEV_ORIGINS = new Set([
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "http://localhost:4173",
+  "http://127.0.0.1:4173"
+]);
+
+const RATE_WINDOW_MS = 5 * 60 * 1000;
+const MAX_CHECKOUTS_PER_IP = 10;
+
+function checkCheckoutRateLimit(req) {
+  if (!globalThis.__acetrackCheckoutRates) {
+    globalThis.__acetrackCheckoutRates = new Map();
+  }
+  const store = globalThis.__acetrackCheckoutRates;
+  const ip =
+    (req.headers?.["x-forwarded-for"] || "").toString().split(",")[0].trim() ||
+    req.socket?.remoteAddress ||
+    "unknown";
+  const now = Date.now();
+  const entry = store.get(ip);
+  if (!entry || now - entry.windowStart > RATE_WINDOW_MS) {
+    store.set(ip, { windowStart: now, count: 1 });
+    return true;
+  }
+  if (entry.count >= MAX_CHECKOUTS_PER_IP) return false;
+  entry.count += 1;
+  return true;
+}
+
+// Returns the verified Firebase user, or null. Fails CLOSED: without a server-side
+// Firebase Web API key the token cannot be verified, so checkout is refused.
+async function verifyFirebaseIdToken(req) {
+  const webApiKey = String(
+    process.env.FIREBASE_WEB_API_KEY || process.env.VITE_FIREBASE_API_KEY || ""
+  ).trim();
+  const authHeader = String(req.headers?.authorization || "");
+  const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+
+  if (!webApiKey || !idToken) {
+    return { verified: false, missingKey: !webApiKey };
+  }
+
+  const res = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(webApiKey)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ idToken })
+    }
+  );
+  if (!res.ok) {
+    return { verified: false };
+  }
+  const data = await res.json();
+  const user = data?.users?.[0];
+  if (!user?.localId) {
+    return { verified: false };
+  }
+  return {
+    verified: true,
+    uid: String(user.localId),
+    email: typeof user.email === "string" ? user.email.trim() : ""
+  };
+}
+
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -12,12 +84,16 @@ export default async function handler(req, res) {
     return;
   }
 
+  if (!checkCheckoutRateLimit(req)) {
+    res.statusCode = 429;
+    res.end(JSON.stringify({ configured: false, error: "Too many checkout requests. Try again shortly." }));
+    return;
+  }
+
   try {
     const body = await readJsonBody(req);
     const plan = body?.plan === "elite" ? "elite" : "pro";
-    const userId = String(body?.userId || "").trim().slice(0, 128);
-    const email = String(body?.email || "").trim().slice(0, 160);
-    const origin = sanitizeOrigin(body?.origin || req.headers?.origin || "https://acetrack-skln.vercel.app");
+    const origin = sanitizeOrigin(req.headers?.origin || body?.origin);
 
     const secretKey = String(process.env.STRIPE_SECRET_KEY || "").trim();
     const priceId = String(
@@ -38,17 +114,33 @@ export default async function handler(req, res) {
       return;
     }
 
+    const authCheck = await verifyFirebaseIdToken(req);
+    if (!authCheck.verified) {
+      res.statusCode = authCheck.missingKey ? 503 : 401;
+      res.end(
+        JSON.stringify({
+          configured: !authCheck.missingKey,
+          error: authCheck.missingKey
+            ? "Billing needs FIREBASE_WEB_API_KEY configured on the server."
+            : "Sign in to your AceTrack account before upgrading."
+        })
+      );
+      return;
+    }
+
+    // Identity always comes from the verified token, never from the request body
+    const userId = authCheck.uid;
+    const email = authCheck.email;
+
     const form = new URLSearchParams();
     form.set("mode", "subscription");
     form.set("line_items[0][price]", priceId);
     form.set("line_items[0][quantity]", "1");
     form.set("success_url", `${origin}/profile?upgrade=success&plan=${plan}`);
     form.set("cancel_url", `${origin}/profile?upgrade=canceled`);
-    if (userId) {
-      form.set("client_reference_id", userId);
-      form.set("metadata[userId]", userId);
-      form.set("metadata[plan]", plan);
-    }
+    form.set("client_reference_id", userId);
+    form.set("metadata[userId]", userId);
+    form.set("metadata[plan]", plan);
     if (email && email.includes("@")) {
       form.set("customer_email", email);
     }
@@ -87,16 +179,16 @@ export default async function handler(req, res) {
   }
 }
 
-function sanitizeOrigin(raw) {
+export function sanitizeOrigin(raw) {
+  const isProd = process.env.VERCEL_ENV === "production" || process.env.NODE_ENV === "production";
   try {
-    const parsed = new URL(String(raw));
-    if (parsed.protocol === "https:" || parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") {
-      return parsed.origin;
-    }
+    const parsed = new URL(String(raw || PRODUCTION_ORIGIN));
+    if (ALLOWED_ORIGINS.has(parsed.origin)) return parsed.origin;
+    if (!isProd && DEV_ORIGINS.has(parsed.origin)) return parsed.origin;
   } catch {
     // Fall through
   }
-  return "https://acetrack-skln.vercel.app";
+  return PRODUCTION_ORIGIN;
 }
 
 async function readJsonBody(req) {

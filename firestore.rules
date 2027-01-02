@@ -74,10 +74,11 @@ rules_version = '2';
 //   - handled: bool (optional), handledAt: string (optional)
 //
 // Collection: remotePairCodes/{pairCode}
-//   - pairCode: string (matches doc ID, e.g. 6-digit code)
+//   - pairCode: string (matches doc ID, 6-digit code)
 //   - ownerUserId: string (immutable owner UID)
-//   - sessionId, token: string (or pairing metadata; redeemed via exact get)
-//   - createdAt, expiresAt: string / timestamp (optional)
+//   - sessionId, token: string (or pairing metadata; redeemed via exact get before expiry)
+//   - expiresAtTs: timestamp (required, <= request.time + 3h)
+//   - createdAt, updatedAt, expiresAt: string (optional)
 //
 // Collection: tournaments/{tourneyId}
 //   - name: string (required)
@@ -162,7 +163,7 @@ rules_version = '2';
 //   - format: string (optional, 1..60 chars)
 //   - status: "open" | "active" | "completed" (optional)
 //   - maxMembers: int (optional, 2..12)
-//   - members: list<string | map> (required, max 12; UID strings or { userId, name?, avatar?, portrait?, skillLevel?, rating?, joinedAt? })
+//   - members: list<string | map> (required, max 12; UID strings or { userId, name?, avatar?, portrait?, skillLevel?, rating?, joinedAt?, wins?, losses?, points? })
 //   - standings: map<string, map> | list<map> (optional, max 12 entries)
 //   - createdBy: string (required, matches auth UID on create, immutable)
 //   - createdByName: string (optional, 1..100 chars)
@@ -183,7 +184,13 @@ service cloud.firestore {
 
     function isAdmin() {
       return request.auth != null
-        && request.auth.token.email == "gorodscyflavio@gmail.com";
+        && (
+          ("email" in request.auth.token
+            && request.auth.token.email == "gorodscyflavio@gmail.com"
+            && "email_verified" in request.auth.token
+            && request.auth.token.email_verified == true)
+          || request.auth.token.get("admin", false) == true
+        );
     }
 
     function isOwner(userId) {
@@ -196,12 +203,36 @@ service cloud.firestore {
         && request.auth.uid in data.userIds;
     }
 
-    function canWriteSharedMatchFor(userId) {
+    function isValidMatchRecord(data, userId, matchId) {
+      return data.keys().size() <= 20
+        && data.userId == userId
+        && isBoundedString(data.id, 1, 128)
+        && data.id == matchId
+        && isBoundedString(data.createdAt, 1, 64)
+        && data.players is list
+        && data.players.size() == 2
+        && isBoundedString(data.players[0], 1, 120)
+        && isBoundedString(data.players[1], 1, 120)
+        && isBoundedString(data.finalScore, 1, 120)
+        && isBoundedString(data.durationLabel, 1, 80)
+        && data.sets is list
+        && data.sets.size() <= 7
+        && data.scoringState is map
+        && data.stats is map;
+    }
+
+    function canCreateSharedMatchFor(userId, matchId) {
       return request.auth != null
-        && request.resource.data.userId == userId
+        && request.auth.uid != userId
+        && request.auth.token.firebase.sign_in_provider != "anonymous"
+        && exists(/databases/$(database)/documents/publicProfiles/$(userId))
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/matches/$(matchId))
         && request.resource.data.participantUserIds is list
+        && request.resource.data.participantUserIds.size() >= 2
+        && request.resource.data.participantUserIds.size() <= 4
         && request.auth.uid in request.resource.data.participantUserIds
-        && userId in request.resource.data.participantUserIds;
+        && userId in request.resource.data.participantUserIds
+        && isValidMatchRecord(request.resource.data, userId, matchId);
     }
 
     function isSocialSender(data) {
@@ -395,14 +426,20 @@ service cloud.firestore {
       return isBoundedString(m, 1, 128)
         || (m is map
           && m.keys().hasAll(["userId"])
-          && m.keys().hasOnly(["userId", "name", "avatar", "portrait", "skillLevel", "rating", "joinedAt"])
+          && m.keys().hasOnly([
+            "userId", "name", "avatar", "portrait", "skillLevel",
+            "rating", "joinedAt", "wins", "losses", "points"
+          ])
           && isBoundedString(m.userId, 1, 128)
           && isOptionalNullableString(m, "name", 0, 100)
           && isOptionalNullableString(m, "avatar", 0, 200)
           && isOptionalNullableString(m, "portrait", 0, 200)
           && isOptionalNullableString(m, "skillLevel", 0, 40)
           && isOptionalNullableString(m, "rating", 0, 40)
-          && isOptionalNullableString(m, "joinedAt", 0, 64));
+          && isOptionalNullableString(m, "joinedAt", 0, 64)
+          && isOptionalIntRange(m, "wins", 0, 500)
+          && isOptionalIntRange(m, "losses", 0, 500)
+          && isOptionalNumberRange(m, "points", 0, 100000));
     }
 
     function isValidFlexLadderMembers(list) {
@@ -566,15 +603,27 @@ service cloud.firestore {
         && isOptionalNullableString(data, "updatedAt", 1, 64);
     }
 
+    function isValidFlexLadderSelfJoin(prev, next) {
+      let added = next[next.size() - 1];
+      return listContainsAllUpTo12(next, prev)
+        && !flexLadderHasMemberUid(prev, request.auth.uid)
+        && flexLadderHasMemberUid(next, request.auth.uid)
+        && (
+          (added is string && added == request.auth.uid)
+          || (added is map
+            && added.userId == request.auth.uid
+            && (!("wins" in added) || added.wins == 0)
+            && (!("losses" in added) || added.losses == 0)
+            && (!("points" in added) || added.points == 100))
+        );
+    }
+
     function isValidFlexLadderMemberUpdate(prev, next) {
       return prev is list
         && next is list
         && (
-          (next == prev && flexLadderHasMemberUid(prev, request.auth.uid))
-          || (next.size() == prev.size() + 1
-            && listContainsAllUpTo12(next, prev)
-            && !flexLadderHasMemberUid(prev, request.auth.uid)
-            && flexLadderHasMemberUid(next, request.auth.uid))
+          (next.size() == prev.size() + 1
+            && isValidFlexLadderSelfJoin(prev, next))
           || (next.size() == prev.size() - 1
             && listContainsAllUpTo12(prev, next)
             && listRetainsAllOthersUpTo12(prev, next, request.auth.uid)
@@ -583,13 +632,112 @@ service cloud.firestore {
         );
     }
 
+    // ---------------------------------------------------------------
+    // Domain Validators: Profiles, Discovery, Social & Pairing
+    // ---------------------------------------------------------------
+
+    function isValidUserProfileBounds(data) {
+      return data.keys().size() <= 45
+        && isOptionalNullableString(data, "name", 0, 120)
+        && isOptionalNullableString(data, "shortName", 0, 60)
+        && isOptionalNullableString(data, "location", 0, 200)
+        && isOptionalNullableString(data, "rating", 0, 80)
+        && isOptionalNullableString(data, "avatarUrl", 0, 450000)
+        && isOptionalNullableString(data, "photoDataUrl", 0, 450000);
+    }
+
+    function isValidPublicLocation(data) {
+      return data.keys().size() <= 12
+        && data.lat is number
+        && data.lat >= -90
+        && data.lat <= 90
+        && data.lng is number
+        && data.lng >= -180
+        && data.lng <= 180
+        && (!("accuracy" in data) || (data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 1000000))
+        && isOptionalNullableString(data, "source", 0, 64)
+        && isOptionalNullableString(data, "updatedAt", 0, 64)
+        && (!("profile" in data) || (data.profile is map && data.profile.keys().size() <= 10));
+    }
+
+    function isValidPublicProfile(data, userId) {
+      return data.keys().size() <= 16
+        && (!("id" in data) || data.id == userId)
+        && isOptionalNullableString(data, "name", 0, 120)
+        && isOptionalNullableString(data, "location", 0, 160)
+        && isOptionalNullableString(data, "rating", 0, 80)
+        && isOptionalNullableString(data, "searchName", 0, 120)
+        && isOptionalNullableString(data, "avatar", 0, 200)
+        && isOptionalNullableString(data, "portrait", 0, 200)
+        && isOptionalNullableString(data, "skillLevel", 0, 60)
+        && isOptionalNullableString(data, "updatedAt", 0, 64)
+        && isOptionalNumberRange(data, "level", 0, 10000)
+        && isOptionalNumberRange(data, "points", 0, 10000000);
+    }
+
+    function isValidSocialRequest(data) {
+      return data.keys().size() <= 12
+        && isBoundedString(data.fromUserId, 1, 128)
+        && isBoundedString(data.toUserId, 1, 128)
+        && data.fromUserId != data.toUserId
+        && data.status in ["pending", "accepted", "declined"];
+    }
+
+    function isValidFriendship(data) {
+      return data.keys().size() <= 10
+        && data.userIds is list
+        && data.userIds.size() == 2
+        && isBoundedString(data.userIds[0], 1, 128)
+        && isBoundedString(data.userIds[1], 1, 128)
+        && data.userIds[0] != data.userIds[1];
+    }
+
+    function isValidSocialAction(data) {
+      return data.keys().size() <= 14
+        && isBoundedString(data.fromUserId, 1, 128)
+        && isBoundedString(data.toUserId, 1, 128)
+        && data.fromUserId != data.toUserId
+        && isOptionalNullableString(data, "note", 0, 500)
+        && isOptionalNullableString(data, "format", 0, 80)
+        && isOptionalNullableString(data, "toPlayerName", 0, 120)
+        && (!("type" in data) || data.type in ["challenge", "poke"])
+        && (!("status" in data) || data.status in ["pending", "accepted", "dismissed"]);
+    }
+
+    function isValidSocialMessage(data) {
+      return data.keys().size() <= 14
+        && isBoundedString(data.body, 1, 2000)
+        && isBoundedString(data.fromUserId, 1, 128)
+        && isBoundedString(data.toUserId, 1, 128)
+        && data.fromUserId != data.toUserId
+        && data.userIds is list
+        && data.userIds.size() == 2
+        && data.fromUserId in data.userIds
+        && data.toUserId in data.userIds;
+    }
+
+    function isValidRemotePairCode(data, pairCode) {
+      return pairCode.matches('^[0-9]{6}$')
+        && data.keys().size() <= 12
+        && data.pairCode == pairCode
+        && isBoundedString(data.ownerUserId, 1, 128)
+        && isBoundedString(data.sessionId, 1, 128)
+        && isBoundedString(data.token, 1, 128)
+        && data.get("expiresAtTs", null) is timestamp
+        && data.expiresAtTs <= request.time + duration.value(3, 'h');
+    }
+
     // ===============================================================
     // Matches
     // ===============================================================
 
     match /users/{userId}/matches/{matchId} {
       allow read: if isOwner(userId) || isAdmin();
-      allow create, update: if isOwner(userId) || isAdmin() || canWriteSharedMatchFor(userId);
+      allow create: if isAdmin()
+        || (isOwner(userId) && isValidMatchRecord(request.resource.data, userId, matchId))
+        || canCreateSharedMatchFor(userId, matchId);
+      allow update: if isAdmin()
+        || (isOwner(userId) && isValidMatchRecord(request.resource.data, userId, matchId));
       allow delete: if isOwner(userId) || isAdmin();
     }
 
@@ -606,11 +754,13 @@ service cloud.firestore {
       allow read, delete: if isOwner(userId) || isAdmin();
       allow create: if isAdmin()
         || (isOwner(userId)
+          && isValidUserProfileBounds(request.resource.data)
           && !("plan" in request.resource.data)
           && !("subscriptionStatus" in request.resource.data)
           && !("featureOverrides" in request.resource.data));
       allow update: if isAdmin()
         || (isOwner(userId)
+          && isValidUserProfileBounds(request.resource.data)
           && request.resource.data.get("plan", null) == resource.data.get("plan", null)
           && request.resource.data.get("subscriptionStatus", null) == resource.data.get("subscriptionStatus", null)
           && request.resource.data.get("featureOverrides", null) == resource.data.get("featureOverrides", null));
@@ -627,13 +777,16 @@ service cloud.firestore {
 
     match /publicLocations/{userId} {
       allow read: if request.auth != null;
-      allow write: if isOwner(userId);
+      allow create, update: if (isOwner(userId) || isAdmin())
+        && isValidPublicLocation(request.resource.data);
       allow delete: if isOwner(userId) || isAdmin();
     }
 
     match /publicProfiles/{userId} {
       allow read: if request.auth != null;
-      allow create, update, delete: if isOwner(userId) || isAdmin();
+      allow create, update: if (isOwner(userId) || isAdmin())
+        && isValidPublicProfile(request.resource.data, userId);
+      allow delete: if isOwner(userId) || isAdmin();
     }
 
     // ===============================================================
@@ -641,24 +794,67 @@ service cloud.firestore {
     // ===============================================================
 
     match /socialRequests/{requestId} {
-      allow read, update, delete: if isSocialParticipant(resource.data) || isAdmin();
-      allow create: if isSocialSender(request.resource.data);
+      allow read, delete: if isSocialParticipant(resource.data) || isAdmin();
+      allow create: if isAdmin()
+        || (isSocialSender(request.resource.data)
+          && isValidSocialRequest(request.resource.data)
+          && request.resource.data.status == "pending");
+      allow update: if isAdmin()
+        || (isSocialParticipant(resource.data)
+          && isValidSocialRequest(request.resource.data)
+          && (
+            // (a) re-open a previously declined request as a fresh pending request from the caller
+            (resource.data.status == "declined"
+              && request.resource.data.status == "pending"
+              && isSocialSender(request.resource.data)
+              && ((request.resource.data.fromUserId == resource.data.fromUserId
+                  && request.resource.data.toUserId == resource.data.toUserId)
+                || (request.resource.data.fromUserId == resource.data.toUserId
+                  && request.resource.data.toUserId == resource.data.fromUserId)))
+            ||
+            // (b) normal in-place status/profile updates; only the recipient may accept/decline
+            (areImmutableFieldsUnchanged(["id", "fromUserId", "toUserId", "createdAt"])
+              && (!(request.resource.data.status in ["accepted", "declined"] && resource.data.status != request.resource.data.status)
+                || request.auth.uid == resource.data.toUserId))
+          ));
     }
 
     match /friendships/{friendshipId} {
-      allow read, update, delete: if isParticipant(resource.data) || isAdmin();
-      allow create: if isParticipant(request.resource.data);
+      allow read, delete: if isParticipant(resource.data) || isAdmin();
+      allow create: if isAdmin()
+        || (isParticipant(request.resource.data)
+          && isValidFriendship(request.resource.data)
+          && existsAfter(/databases/$(database)/documents/socialRequests/$(friendshipId))
+          && getAfter(/databases/$(database)/documents/socialRequests/$(friendshipId)).data.status == "accepted");
+      allow update: if isAdmin()
+        || (isParticipant(resource.data)
+          && isParticipant(request.resource.data)
+          && isValidFriendship(request.resource.data)
+          && areImmutableFieldsUnchanged(["id", "userIds"]));
     }
 
     match /socialActions/{actionId} {
-      allow read, update, delete: if isSocialParticipant(resource.data) || isAdmin();
-      allow create: if isSocialSender(request.resource.data);
+      allow read, delete: if isSocialParticipant(resource.data) || isAdmin();
+      allow create: if isAdmin()
+        || (isSocialSender(request.resource.data)
+          && isValidSocialAction(request.resource.data));
+      allow update: if isAdmin()
+        || (isSocialParticipant(resource.data)
+          && isValidSocialAction(request.resource.data)
+          && areImmutableFieldsUnchanged(["fromUserId", "toUserId", "createdAt"]));
     }
 
     match /socialMessages/{messageId} {
-      allow read, update, delete: if isParticipant(resource.data) || isAdmin();
-      allow create: if isSocialSender(request.resource.data)
-        && isParticipant(request.resource.data);
+      allow read, delete: if isParticipant(resource.data) || isAdmin();
+      allow create: if isAdmin()
+        || (isSocialSender(request.resource.data)
+          && isParticipant(request.resource.data)
+          && isValidSocialMessage(request.resource.data));
+      allow update: if isAdmin()
+        || (isParticipant(resource.data)
+          && isParticipant(request.resource.data)
+          && isValidSocialMessage(request.resource.data)
+          && areImmutableFieldsUnchanged(["id", "friendshipId", "fromUserId", "toUserId", "userIds", "createdAt"]));
     }
 
     // ===============================================================
@@ -692,16 +888,18 @@ service cloud.firestore {
     }
 
     match /remotePairCodes/{pairCode} {
-      allow get: if true;
+      allow get: if pairCode.matches('^[0-9]{6}$')
+        && resource.data.get("expiresAtTs", null) is timestamp
+        && request.time < resource.data.expiresAtTs;
       allow list: if false;
       allow create: if isAuthenticated()
         && request.resource.data.ownerUserId == request.auth.uid
-        && request.resource.data.pairCode == pairCode;
-      allow update: if isAdmin()
-        || (isAuthenticated()
-          && resource.data.ownerUserId == request.auth.uid
-          && request.resource.data.ownerUserId == request.auth.uid
-          && request.resource.data.pairCode == pairCode);
+        && isValidRemotePairCode(request.resource.data, pairCode);
+      allow update: if isValidRemotePairCode(request.resource.data, pairCode)
+        && (isAdmin()
+          || (isAuthenticated()
+            && resource.data.ownerUserId == request.auth.uid
+            && request.resource.data.ownerUserId == request.auth.uid));
       allow delete: if isAdmin()
         || (isAuthenticated() && resource.data.ownerUserId == request.auth.uid);
     }
@@ -723,7 +921,14 @@ service cloud.firestore {
 
     match /tournamentParticipants/{tourneyId} {
       allow read: if true;
-      allow create: if isAuthenticated();
+      allow create: if isAdmin()
+        || (isAuthenticated()
+          && (
+            (exists(/databases/$(database)/documents/tournaments/$(tourneyId))
+              && get(/databases/$(database)/documents/tournaments/$(tourneyId)).data.organizerUserId == request.auth.uid)
+            || (existsAfter(/databases/$(database)/documents/tournaments/$(tourneyId))
+              && getAfter(/databases/$(database)/documents/tournaments/$(tourneyId)).data.organizerUserId == request.auth.uid)
+          ));
       allow update, delete: if isAdmin();
     }
 
@@ -746,8 +951,13 @@ service cloud.firestore {
       // Cross-device WebRTC signaling subcollections
       match /rtcOffers/{viewerId} {
         allow get, list: if true;
-        allow create, update: if request.resource.data.viewerId == viewerId;
-        allow delete: if isAuthenticated();
+        allow create, update: if isBoundedString(viewerId, 1, 128)
+          && request.resource.data.viewerId == viewerId
+          && request.resource.data.keys().size() <= 8;
+        allow delete: if isAdmin()
+          || (isAuthenticated()
+            && exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId))
+            && get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.ownerUserId == request.auth.uid);
       }
 
       match /rtcAnswers/{viewerId} {
@@ -855,7 +1065,7 @@ service cloud.firestore {
         && (
           isOwner(resource.data.createdBy)
           || isAdmin()
-          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(["members", "standings", "updatedAt"])
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(["members", "updatedAt"])
             && isValidFlexLadderMemberUpdate(resource.data.members, request.resource.data.members))
         );
       allow delete: if isOwner(resource.data.createdBy) || isAdmin();

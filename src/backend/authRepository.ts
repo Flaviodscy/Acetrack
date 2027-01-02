@@ -43,16 +43,20 @@ function getActionCodeSettings(): ActionCodeSettings {
 async function trySendBrandedAuthEmail(type: "reset" | "verify", email: string): Promise<boolean> {
   if (typeof fetch === "undefined") return false;
   try {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (type === "verify") {
+      const auth = await getFirebaseAuth();
+      const idToken = await auth?.currentUser?.getIdToken().catch(() => undefined);
+      if (idToken) {
+        headers.Authorization = `Bearer ${idToken}`;
+      }
+    }
     const res = await fetch("/api/auth-email", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({
         type,
-        email: normalizeEmail(email),
-        appOrigin:
-          typeof window !== "undefined" && !window.location.hostname.includes("flavios-projects")
-            ? window.location.origin
-            : "https://acetrack-skln.vercel.app"
+        email: normalizeEmail(email)
       })
     });
     if (!res.ok) return false;
@@ -265,19 +269,36 @@ export async function deleteCurrentAccount(passwordForReauth?: string): Promise<
     await withAuthTimeout(reauthenticateWithCredential(user, cred), "Re-authentication");
   }
 
-  // Delete user's Firestore data (matches, profile, public profile & location)
+  // Delete user's Firestore data (matches, profile, public profile, location & owned social/court records)
   const db = await getFirebaseDb();
   if (db) {
     try {
-      const { collection, deleteDoc, doc, getDocs } = await import("firebase/firestore");
+      const { collection, deleteDoc, doc, getDocs, query, where } = await import("firebase/firestore");
+      const deleteMatchingDocs = async (colName: string, field: string, op: "==" | "array-contains", val: string) => {
+        const snap = await getDocs(query(collection(db, colName), where(field, op, val))).catch(() => undefined);
+        if (snap) {
+          await Promise.all(snap.docs.map((d) => deleteDoc(d.ref).catch(() => undefined)));
+        }
+      };
+
       const matchesSnap = await getDocs(collection(db, "users", uid, "matches")).catch(() => undefined);
       if (matchesSnap) {
         await Promise.all(matchesSnap.docs.map((d) => deleteDoc(d.ref).catch(() => undefined)));
       }
+
       await Promise.all([
         deleteDoc(doc(db, "users", uid, "profile", "main")).catch(() => undefined),
         deleteDoc(doc(db, "publicProfiles", uid)).catch(() => undefined),
-        deleteDoc(doc(db, "publicLocations", uid)).catch(() => undefined)
+        deleteDoc(doc(db, "publicLocations", uid)).catch(() => undefined),
+        deleteMatchingDocs("courtVotes", "userId", "==", uid),
+        deleteMatchingDocs("courtCheckIns", "userId", "==", uid),
+        deleteMatchingDocs("socialRequests", "fromUserId", "==", uid),
+        deleteMatchingDocs("socialRequests", "toUserId", "==", uid),
+        deleteMatchingDocs("socialActions", "fromUserId", "==", uid),
+        deleteMatchingDocs("socialActions", "toUserId", "==", uid),
+        deleteMatchingDocs("friendships", "userIds", "array-contains", uid),
+        deleteMatchingDocs("openMatches", "hostUserId", "==", uid),
+        deleteMatchingDocs("flexLadders", "createdBy", "==", uid)
       ]);
     } catch (err) {
       console.warn("Partial cleanup of user Firestore docs before auth delete:", err);
@@ -293,6 +314,11 @@ function clearLocalUserStorage(uid?: string) {
   try {
     window.localStorage.removeItem(LOCAL_USER_KEY);
     window.localStorage.removeItem("acetrack:profile");
+    window.localStorage.removeItem("acetrack:ai-companion-messages");
+    window.localStorage.removeItem("acetrack:social-requests");
+    window.localStorage.removeItem("acetrack:friendships");
+    window.localStorage.removeItem("acetrack:social-actions");
+    window.localStorage.removeItem("acetrack:social-messages");
     if (uid) {
       const raw = window.localStorage.getItem("acetrack:match-records");
       if (raw) {

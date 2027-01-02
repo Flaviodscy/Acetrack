@@ -1,6 +1,29 @@
+const RATE_WINDOW_MS = 60 * 1000;
+const MAX_REQUESTS_PER_IP = 30;
+
+function checkCoachRateLimit(req) {
+  if (!globalThis.__acetrackCoachRates) {
+    globalThis.__acetrackCoachRates = new Map();
+  }
+  const store = globalThis.__acetrackCoachRates;
+  const ip =
+    (req.headers?.["x-forwarded-for"] || "").toString().split(",")[0].trim() ||
+    req.socket?.remoteAddress ||
+    "unknown";
+  const now = Date.now();
+  const entry = store.get(ip);
+  if (!entry || now - entry.windowStart > RATE_WINDOW_MS) {
+    store.set(ip, { windowStart: now, count: 1 });
+    return true;
+  }
+  if (entry.count >= MAX_REQUESTS_PER_IP) return false;
+  entry.count += 1;
+  return true;
+}
+
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
-  res.setHeader("Content-Type", "application/json");
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
 
   if (req.method !== "POST") {
     res.statusCode = 405;
@@ -8,11 +31,14 @@ export default async function handler(req, res) {
     return;
   }
 
-  const apiKey = (
-    process.env.NVIDIA_API_KEY ||
-    process.env.EXPO_PUBLIC_NVIDIA_API_KEY ||
-    ""
-  ).trim();
+  if (!checkCoachRateLimit(req)) {
+    res.statusCode = 429;
+    res.end(JSON.stringify({ fallback: true, error: "Rate limit exceeded" }));
+    return;
+  }
+
+  // Server-only environment variable (never read VITE_* or EXPO_PUBLIC_* for secret keys)
+  const apiKey = String(process.env.NVIDIA_API_KEY || "").trim();
 
   if (!apiKey) {
     res.statusCode = 200;
@@ -37,14 +63,19 @@ export default async function handler(req, res) {
       parsed = JSON.parse(String(raw || "{}"));
     }
 
-    const recent = Array.isArray(parsed?.messages) ? parsed.messages.slice(-10) : [];
+    const recent = Array.isArray(parsed?.messages)
+      ? parsed.messages
+          .slice(-10)
+          .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+          .map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }))
+      : [];
     const systemPrompt = [
       "You are AceTrack AI Coach, a concise, practical, encouraging tennis companion.",
       "Ground every statistic strictly in the player telemetry below. NEVER invent match scores, stats, or players.",
       "Keep replies to 2–4 crisp sentences or short bullets.",
       "",
       "PLAYER TELEMETRY:",
-      String(parsed?.telemetry || "No saved matches yet.")
+      String(parsed?.telemetry || "No saved matches yet.").slice(0, 4000)
     ].join("\n");
 
     const controller = new AbortController();

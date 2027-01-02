@@ -73,7 +73,8 @@ function createDirectoryProfile(userId: string, profile: UserProfile): PlayerDir
     portrait: profile.portrait,
     rating: profile.rating,
     searchName: normalizeSearchTerm(profile.name),
-    skillLevel: profile.skillLevel,
+    // Firestore rejects `undefined` field values; omit skillLevel when it isn't set
+    ...(profile.skillLevel ? { skillLevel: profile.skillLevel } : {}),
     updatedAt: new Date().toISOString()
   };
 }

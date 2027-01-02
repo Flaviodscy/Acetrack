@@ -5,6 +5,29 @@
 const MAPS_UA =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
 
+const DISCOVER_RATE_WINDOW_MS = 60 * 1000;
+const DISCOVER_MAX_PER_IP = 60;
+
+function checkDiscoverRateLimit(req) {
+  if (!globalThis.__acetrackDiscoverRates) {
+    globalThis.__acetrackDiscoverRates = new Map();
+  }
+  const store = globalThis.__acetrackDiscoverRates;
+  const ip =
+    (req.headers?.["x-forwarded-for"] || "").toString().split(",")[0].trim() ||
+    req.socket?.remoteAddress ||
+    "unknown";
+  const now = Date.now();
+  const entry = store.get(ip);
+  if (!entry || now - entry.windowStart > DISCOVER_RATE_WINDOW_MS) {
+    store.set(ip, { windowStart: now, count: 1 });
+    return true;
+  }
+  if (entry.count >= DISCOVER_MAX_PER_IP) return false;
+  entry.count += 1;
+  return true;
+}
+
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "s-maxage=300, stale-while-revalidate=600");
   res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -12,6 +35,12 @@ export default async function handler(req, res) {
   if (req.method !== "GET" && req.method !== "POST") {
     res.statusCode = 405;
     res.end(JSON.stringify({ error: "Method not allowed" }));
+    return;
+  }
+
+  if (!checkDiscoverRateLimit(req)) {
+    res.statusCode = 429;
+    res.end(JSON.stringify({ courts: [], error: "Rate limit exceeded" }));
     return;
   }
 

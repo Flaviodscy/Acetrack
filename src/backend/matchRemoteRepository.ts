@@ -272,23 +272,28 @@ async function writeFirestoreSession(session: MatchRemoteSession): Promise<boole
   try {
     const db = await getFirebaseDb();
     if (!db) return false;
-    const { doc, setDoc } = await import("firebase/firestore");
+    const { doc, setDoc, Timestamp } = await import("firebase/firestore");
     const cleanSession = stripUndefined(session);
     await setDoc(doc(db, "matchRemotes", session.id), cleanSession);
     if (session.pairCode) {
+      const expiresAtMs = Date.now() + LOCAL_TTL_MS;
       await setDoc(
         doc(db, "remotePairCodes", session.pairCode),
-        stripUndefined({
-          pairCode: session.pairCode,
-          sessionId: session.id,
-          token: session.token,
-          broadcastId: session.broadcastId,
-          players: session.players,
-          ownerUserId: session.ownerUserId,
-          createdAt: session.createdAt,
-          updatedAt: session.updatedAt,
-          expiresAt: new Date(Date.now() + LOCAL_TTL_MS).toISOString()
-        })
+        {
+          ...stripUndefined({
+            pairCode: session.pairCode,
+            sessionId: session.id,
+            token: session.token,
+            broadcastId: session.broadcastId,
+            players: session.players,
+            ownerUserId: session.ownerUserId,
+            createdAt: session.createdAt,
+            updatedAt: session.updatedAt,
+            expiresAt: new Date(expiresAtMs).toISOString()
+          }),
+          // Added after stripUndefined so the Timestamp instance is preserved (rules refuse reads of expired codes)
+          expiresAtTs: Timestamp.fromMillis(expiresAtMs)
+        }
       );
     }
     return true;

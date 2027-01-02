@@ -322,9 +322,7 @@ function acetrackDevApiPlugin(): Plugin {
         const env = loadEnv(server.config.mode, process.cwd(), "");
         const apiKey = (
           process.env.NVIDIA_API_KEY ||
-          process.env.EXPO_PUBLIC_NVIDIA_API_KEY ||
           env.NVIDIA_API_KEY ||
-          env.EXPO_PUBLIC_NVIDIA_API_KEY ||
           ""
         ).trim();
 

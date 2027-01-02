@@ -1,5 +1,6 @@
 import { Check, Sparkles, Zap } from "lucide-react";
 import { useState } from "react";
+import { getFirebaseAuth } from "../backend/firebaseClient";
 import type { PlanTier } from "../types/domain";
 
 const PRO_PERKS = [
@@ -29,9 +30,15 @@ export function ProUpgradeCard({
     setLoadingPlan(plan);
     setStatusNote("");
     try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      const auth = await getFirebaseAuth();
+      const idToken = await auth?.currentUser?.getIdToken().catch(() => undefined);
+      if (idToken) {
+        headers.Authorization = `Bearer ${idToken}`;
+      }
       const res = await fetch("/api/stripe-checkout", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           plan,
           userId,

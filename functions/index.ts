@@ -1,28 +1,43 @@
-// Firebase Functions v1 (compat) API endpoints for AceTrack tournaments & rankings
+// Firebase Functions API endpoints for AceTrack tournaments & rankings (hardened with Firebase ID Token verification)
 import * as functions from "firebase-functions";
 import * as admin from "firebase-admin";
 
-// Initialize Firebase Admin app
 admin.initializeApp();
 
-// Get Firestore instance - admin.firestore() works in this version
 export const db = admin.firestore();
+const ADMIN_EMAIL = "gorodscyflavio@gmail.com";
 
-// Helper to get collection reference
 function col(path: string) {
   return db.collection(path);
 }
 
+async function verifyRequestAuth(req: functions.https.Request): Promise<admin.auth.DecodedIdToken | null> {
+  const authHeader = String(req.headers?.authorization || "");
+  if (!authHeader.startsWith("Bearer ")) return null;
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken) return null;
+  try {
+    return await admin.auth().verifyIdToken(idToken);
+  } catch {
+    return null;
+  }
+}
+
+function isVerifiedAdmin(token: admin.auth.DecodedIdToken | null): boolean {
+  if (!token) return false;
+  if ((token as Record<string, unknown>).admin === true) return true;
+  return token.email === ADMIN_EMAIL && token.email_verified === true;
+}
+
 // ===== TOURNAMENT APIs =====
 
-// GET /api/tournaments - List all tournaments
-export const listTournaments = functions.https.onRequest(async (req, res) => {
+export const listTournaments = functions.https.onRequest(async (_req, res) => {
   try {
-    const snapshot = await col("tournaments").orderBy("createdAt", "desc").get();
-    const tournaments = snapshot.docs.map(doc => ({
+    const snapshot = await col("tournaments").orderBy("createdAt", "desc").limit(50).get();
+    const tournaments = snapshot.docs.map((doc) => ({
       id: doc.id,
       ...doc.data()
-    }) as Record<string, any>);
+    }) as Record<string, unknown>);
     res.json({ success: true, data: tournaments });
   } catch (error) {
     console.error("listTournaments error:", error);
@@ -30,14 +45,19 @@ export const listTournaments = functions.https.onRequest(async (req, res) => {
   }
 });
 
-// GET /api/tournaments/:tourneyId - Get specific tournament
 export const getTournament = functions.https.onRequest(async (req, res) => {
   try {
-    const tourneyId = (req as any).params.tourneyId;
-    if (!tourneyId) return res.status(400).json({ success: false, error: "Missing tournament ID" });
+    const tourneyId = String((req as unknown as { params?: { tourneyId?: string } }).params?.tourneyId || "").trim();
+    if (!tourneyId) {
+      res.status(400).json({ success: false, error: "Missing tournament ID" });
+      return;
+    }
 
     const doc = await col("tournaments").doc(tourneyId).get();
-    if (!doc.exists) return res.status(404).json({ success: false, error: "Tournament not found" });
+    if (!doc.exists) {
+      res.status(404).json({ success: false, error: "Tournament not found" });
+      return;
+    }
 
     res.json({ success: true, data: { id: doc.id, ...doc.data() } });
   } catch (error) {
@@ -46,20 +66,37 @@ export const getTournament = functions.https.onRequest(async (req, res) => {
   }
 });
 
-// POST /api/tournaments - Create a new tournament
 export const createTournament = functions.https.onRequest(async (req, res) => {
-  try {
-    const body = (req as any).body;
-    const { name, location, format, organizerUserId } = body;
+  if (req.method !== "POST") {
+    res.status(405).json({ success: false, error: "Method not allowed" });
+    return;
+  }
 
-    if (!name || !organizerUserId) {
-      return res.status(400).json({ success: false, error: "Name and organizer User ID are required" });
+  const decoded = await verifyRequestAuth(req);
+  if (!decoded) {
+    res.status(401).json({ success: false, error: "Authentication required" });
+    return;
+  }
+
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const name = String(body.name || "").trim().slice(0, 120);
+    const location = String(body.location || "").trim().slice(0, 160);
+    const rawFormat = String(body.format || "round_robin");
+    const format = ["round_robin", "knockout", "league"].includes(rawFormat) ? rawFormat : "round_robin";
+    const organizerUserId = isVerifiedAdmin(decoded) && typeof body.organizerUserId === "string" && body.organizerUserId.trim()
+      ? body.organizerUserId.trim()
+      : decoded.uid;
+
+    if (!name) {
+      res.status(400).json({ success: false, error: "Tournament name is required" });
+      return;
     }
 
     const tourneyData = {
       name,
-      location: location || "",
-      format: format || "round_robin",
+      location,
+      format,
       status: "upcoming" as const,
       organizerUserId,
       createdAt: admin.firestore.FieldValue.serverTimestamp()
@@ -67,7 +104,6 @@ export const createTournament = functions.https.onRequest(async (req, res) => {
 
     const docRef = await col("tournaments").add(tourneyData);
 
-    // Initialize participants with the organizer as position 1 (winner)
     await col("tournamentParticipants").doc(docRef.id).set({
       [organizerUserId]: {
         userId: organizerUserId,
@@ -75,7 +111,7 @@ export const createTournament = functions.https.onRequest(async (req, res) => {
         finalRating: "",
         matchesPlayed: 0,
         matchesWon: 0,
-        tournamentWinner: true,
+        tournamentWinner: false,
         earnedPoints: 0
       }
     });
@@ -87,25 +123,53 @@ export const createTournament = functions.https.onRequest(async (req, res) => {
   }
 });
 
-// POST /api/tournaments/:tourneyId/participants - Add a participant to tournament
 export const addParticipant = functions.https.onRequest(async (req, res) => {
-  try {
-    const tourneyId = (req as any).params.tourneyId;
-    const { userId, userName } = (req as any).body;
+  if (req.method !== "POST") {
+    res.status(405).json({ success: false, error: "Method not allowed" });
+    return;
+  }
 
-    if (!userId || !tourneyId) {
-      return res.status(400).json({ success: false, error: "Missing required fields: userId, tourneyId" });
+  const decoded = await verifyRequestAuth(req);
+  if (!decoded) {
+    res.status(401).json({ success: false, error: "Authentication required" });
+    return;
+  }
+
+  try {
+    const tourneyId = String((req as unknown as { params?: { tourneyId?: string } }).params?.tourneyId || req.body?.tourneyId || "").trim();
+    const requestedUid = String(req.body?.userId || decoded.uid).trim();
+    const userName = String(req.body?.userName || "").trim().slice(0, 100);
+
+    if (!tourneyId) {
+      res.status(400).json({ success: false, error: "Missing tourneyId" });
+      return;
     }
 
-    // Add participant to tournament participants
+    // Callers can only add themselves unless they are the tournament organizer or verified admin
+    if (requestedUid !== decoded.uid && !isVerifiedAdmin(decoded)) {
+      const tourneySnap = await col("tournaments").doc(tourneyId).get();
+      if (!tourneySnap.exists || tourneySnap.data()?.organizerUserId !== decoded.uid) {
+        res.status(403).json({ success: false, error: "Forbidden" });
+        return;
+      }
+    }
+
     await col("tournamentParticipants").doc(tourneyId).set(
-      { [userId]: { userId, name: userName, position: 0, matchesPlayed: 0, matchesWon: 0, tournamentWinner: false, earnedPoints: 0 } },
+      {
+        [requestedUid]: {
+          userId: requestedUid,
+          name: userName,
+          position: 0,
+          matchesPlayed: 0,
+          matchesWon: 0,
+          tournamentWinner: false,
+          earnedPoints: 0
+        }
+      },
       { merge: true }
     );
 
-    // Update or create player ranking
-    await upsertPlayerRanking(userId);
-
+    await upsertPlayerRanking(requestedUid);
     res.json({ success: true });
   } catch (error) {
     console.error("addParticipant error:", error);
@@ -113,20 +177,19 @@ export const addParticipant = functions.https.onRequest(async (req, res) => {
   }
 });
 
-// GET /api/tournaments/:tourneyId/participants - List tournament participants
 export const listParticipants = functions.https.onRequest(async (req, res) => {
   try {
-    const tourneyId = (req as any).params.tourneyId;
+    const tourneyId = String((req as unknown as { params?: { tourneyId?: string } }).params?.tourneyId || "").trim();
+    if (!tourneyId) {
+      res.status(400).json({ success: false, error: "Missing tournament ID" });
+      return;
+    }
     const snapshot = await col("tournamentParticipants").doc(tourneyId).get();
-
-    if (!snapshot.exists) return res.json({ success: true, data: {} });
-
-    const participants: Record<string, any> = {};
-    Object.keys(snapshot.data() as Record<string, any>).forEach(key => {
-      participants[key] = snapshot.data()[key];
-    });
-
-    res.json({ success: true, data: participants });
+    if (!snapshot.exists) {
+      res.json({ success: true, data: {} });
+      return;
+    }
+    res.json({ success: true, data: snapshot.data() || {} });
   } catch (error) {
     console.error("listParticipants error:", error);
     res.status(500).json({ success: false, error: "Failed to fetch participants" });
@@ -135,58 +198,48 @@ export const listParticipants = functions.https.onRequest(async (req, res) => {
 
 // ===== PLAYER RANKING APIs =====
 
-// Helper: upsert player ranking based on their profile rating
 async function upsertPlayerRanking(userId: string) {
-  const Ref = admin.firestore.Ref;
-  const DocRef = admin.firestore.DocRef;
-  const setDoc = admin.firestore.setDoc;
-  const getDoc = admin.firestore.getDoc;
-  const FieldValue = admin.firestore.FieldValue;
+  const ref = col("playerRankings").doc(userId);
+  const snap = await ref.get();
+  const profileSnap = await db.doc(`users/${userId}/profile/main`).get();
 
-  const ref = new DocRef(col("playerRankings"), userId);
-  const snap = await getDoc(ref);
-
-  // Get user's current rating from their profile
-  const profileRef = col(`users/${userId}/profile/main`);
-  const profileSnap = await getDoc(profileRef);
   let points = 0;
-
   if (profileSnap.exists) {
-    const rating = typeof profileSnap.data()?.rating === "string" ? profileSnap.data().rating : "0 Ace XP";
-    const m = String(rating).replace(/[^\d]/g, "");
-    points = parseInt(m, 10) || 0;
+    const rating = typeof profileSnap.data()?.rating === "string" ? profileSnap.data()?.rating : "0 Ace XP";
+    points = parseInt(String(rating).replace(/[^\d]/g, ""), 10) || 0;
   }
 
   if (snap.exists) {
-    // Update existing ranking
     await ref.update({
-      totalPoints: FieldValue.increment(points),
-      tournamentsPlayed: FieldValue.increment(1),
-      tournamentsWon: FieldValue.increment(0),
+      tournamentsPlayed: admin.firestore.FieldValue.increment(1),
       ratingTrend: "stable",
-      lastUpdated: FieldValue.serverTimestamp()
+      lastUpdated: admin.firestore.FieldValue.serverTimestamp()
     });
   } else {
-    // Create new ranking
-    await setDoc(ref, {
+    await ref.set({
       userId,
       totalPoints: points,
       tournamentsPlayed: 1,
       tournamentsWon: 0,
       ratingTrend: "stable",
-      lastUpdated: FieldValue.serverTimestamp()
+      lastUpdated: admin.firestore.FieldValue.serverTimestamp()
     });
   }
 }
 
-// GET /api/rankings - List all player rankings (ordered by totalPoints desc)
-export const listRankings = functions.https.onRequest(async (req, res) => {
+export const listRankings = functions.https.onRequest(async (_req, res) => {
+  const decoded = await verifyRequestAuth(_req);
+  if (!decoded) {
+    res.status(401).json({ success: false, error: "Authentication required" });
+    return;
+  }
+
   try {
-    const snapshot = await col("playerRankings").orderBy("totalPoints", "desc").get();
-    const rankings = snapshot.docs.map(doc => ({
+    const snapshot = await col("playerRankings").orderBy("totalPoints", "desc").limit(100).get();
+    const rankings = snapshot.docs.map((doc) => ({
       id: doc.id,
       ...doc.data()
-    }) as Record<string, any>);
+    }) as Record<string, unknown>);
     res.json({ success: true, data: rankings });
   } catch (error) {
     console.error("listRankings error:", error);
@@ -194,14 +247,25 @@ export const listRankings = functions.https.onRequest(async (req, res) => {
   }
 });
 
-// GET /api/rankings/:userId - Get specific player ranking
 export const getRanking = functions.https.onRequest(async (req, res) => {
+  const decoded = await verifyRequestAuth(req);
+  if (!decoded) {
+    res.status(401).json({ success: false, error: "Authentication required" });
+    return;
+  }
+
   try {
-    const userId = (req as any).params.userId;
-    if (!userId) return res.status(400).json({ success: false, error: "Missing user ID" });
+    const userId = String((req as unknown as { params?: { userId?: string } }).params?.userId || "").trim();
+    if (!userId) {
+      res.status(400).json({ success: false, error: "Missing user ID" });
+      return;
+    }
 
     const doc = await col("playerRankings").doc(userId).get();
-    if (!doc.exists) return res.status(404).json({ success: false, error: "Player ranking not found" });
+    if (!doc.exists) {
+      res.status(404).json({ success: false, error: "Player ranking not found" });
+      return;
+    }
 
     res.json({ success: true, data: { id: doc.id, ...doc.data() } });
   } catch (error) {
@@ -210,31 +274,37 @@ export const getRanking = functions.https.onRequest(async (req, res) => {
   }
 });
 
-// POST /api/rankings/:userId/update - Update player rating after match/tournament
 export const updateRating = functions.https.onRequest(async (req, res) => {
-  try {
-    const userId = (req as any).params.userId;
-    const body = (req as any).body;
-    const { ratingBefore, ratingAfter, tournamentId, won } = body;
+  if (req.method !== "POST") {
+    res.status(405).json({ success: false, error: "Method not allowed" });
+    return;
+  }
 
-    if (!userId || !ratingBefore || !ratingAfter) {
-      return res.status(400).json({ success: false, error: "Missing required fields: userId, ratingBefore, ratingAfter" });
+  const decoded = await verifyRequestAuth(req);
+  if (!isVerifiedAdmin(decoded)) {
+    res.status(403).json({ success: false, error: "Admin authorization required" });
+    return;
+  }
+
+  try {
+    const userId = String((req as unknown as { params?: { userId?: string } }).params?.userId || req.body?.userId || "").trim();
+    const { ratingBefore, ratingAfter, tournamentId, won } = (req.body || {}) as Record<string, unknown>;
+
+    if (!userId || ratingBefore === undefined || ratingAfter === undefined) {
+      res.status(400).json({ success: false, error: "Missing required fields: userId, ratingBefore, ratingAfter" });
+      return;
     }
 
-    // Parse rating points (strip non-numeric like "Ace XP", "XP", etc.)
-    const parseRating = (r: string) => parseInt(String(r).replace(/[^\d]/g), 10) || 0;
-    const pointsBefore = parseRating(ratingBefore);
-    const pointsAfter = parseRating(ratingAfter);
-    const pointsGained = pointsAfter - pointsBefore;
-
-    const isTournamentEvent = !!tournamentId;
-
+    const parseRating = (r: unknown) => parseInt(String(r).replace(/[^\d]/g, ""), 10) || 0;
+    const pointsGained = Math.max(-5000, Math.min(5000, parseRating(ratingAfter) - parseRating(ratingBefore)));
+    const isTournamentEvent = Boolean(tournamentId);
     const ref = col("playerRankings").doc(userId);
-    const snap = await ref.get();
 
-    let updateData: Record<string, any> = {
+    const updateData: Record<string, unknown> = {
       totalPoints: admin.firestore.FieldValue.increment(pointsGained),
-      tournamentsPlayed: isTournamentEvent ? admin.firestore.FieldValue.increment(1) : admin.firestore.FieldValue.increment(0),
+      tournamentsPlayed: isTournamentEvent
+        ? admin.firestore.FieldValue.increment(1)
+        : admin.firestore.FieldValue.increment(0),
       ratingTrend: pointsGained > 0 ? "up" : pointsGained < 0 ? "down" : "stable",
       lastUpdated: admin.firestore.FieldValue.serverTimestamp()
     };
@@ -245,8 +315,7 @@ export const updateRating = functions.https.onRequest(async (req, res) => {
         : admin.firestore.FieldValue.increment(0);
     }
 
-    await ref.update(updateData);
-
+    await ref.set({ userId, ...updateData }, { merge: true });
     res.json({ success: true });
   } catch (error) {
     console.error("updateRating error:", error);
@@ -254,21 +323,29 @@ export const updateRating = functions.https.onRequest(async (req, res) => {
   }
 });
 
-// GET /api/rankings/position/:userId - Get user's rank position (1 = highest points)
 export const getUserPosition = functions.https.onRequest(async (req, res) => {
+  const decoded = await verifyRequestAuth(req);
+  if (!decoded) {
+    res.status(401).json({ success: false, error: "Authentication required" });
+    return;
+  }
+
   try {
-    const userId = (req as any).params.userId;
-    if (!userId) return res.status(400).json({ success: false, error: "Missing user ID" });
-
-    const snapshot = await col("playerRankings").orderBy("totalPoints", "desc").get();
-
-    let rank = 1;
-    for (const doc of snapshot.docs) {
-      if (doc.id === userId) return res.json({ success: true, data: { position: rank } });
-      rank++;
+    const userId = String((req as unknown as { params?: { userId?: string } }).params?.userId || "").trim();
+    if (!userId) {
+      res.status(400).json({ success: false, error: "Missing user ID" });
+      return;
     }
 
-    // User not found in rankings
+    const snapshot = await col("playerRankings").orderBy("totalPoints", "desc").limit(500).get();
+    let rank = 1;
+    for (const doc of snapshot.docs) {
+      if (doc.id === userId) {
+        res.json({ success: true, data: { position: rank } });
+        return;
+      }
+      rank++;
+    }
     res.json({ success: true, data: { position: snapshot.docs.length + 1 } });
   } catch (error) {
     console.error("getUserPosition error:", error);

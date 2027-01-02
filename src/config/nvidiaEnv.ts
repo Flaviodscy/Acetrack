@@ -1,27 +1,9 @@
-function readProcessEnv(key: string): string {
-  if (typeof process === "undefined" || !process.env) return "";
-  return process.env[key]?.trim() ?? "";
-}
-
-function readViteEnv(key: string): string {
-  try {
-    return (import.meta.env?.[key] as string | undefined)?.trim() ?? "";
-  } catch {
-    return "";
-  }
-}
-
-function readEnv(...keys: string[]): string {
-  for (const key of keys) {
-    const viteValue = readViteEnv(key);
-    if (viteValue) return viteValue;
-
-    const processValue = readProcessEnv(key);
-    if (processValue) return processValue;
-  }
-  return "";
-}
-
+/**
+ * Security note:
+ * NVIDIA API keys must NEVER be exposed via VITE_* or EXPO_PUBLIC_* client-side variables.
+ * All AI requests go through the server-side `/api/coach-chat` route, which reads
+ * `process.env.NVIDIA_API_KEY` exclusively on the server.
+ */
 export function getNvidiaApiKey(): string {
-  return readEnv("VITE_NVIDIA_API_KEY", "EXPO_PUBLIC_NVIDIA_API_KEY");
+  return "";
 }

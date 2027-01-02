@@ -4,6 +4,7 @@ const REMOTE_TTL_MS = 2 * 60 * 60 * 1000;
 const MAX_REMOTE_COMMANDS = 100;
 const RATE_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_POSTS = 240;
+const RATE_LIMIT_PAIR_CODE_GETS = 10;
 
 function getStore() {
   if (!globalThis.__acetrackLiveBroadcasts) {
@@ -44,20 +45,21 @@ function getRateStore() {
   return globalThis.__acetrackRateLimit;
 }
 
-function checkRateLimit(req) {
+function checkRateLimit(req, bucketPrefix = "post", limit = RATE_LIMIT_POSTS) {
   const ip =
     (req.headers?.["x-forwarded-for"] || "").toString().split(",")[0].trim() ||
     req.socket?.remoteAddress ||
     "unknown";
+  const key = `${bucketPrefix}:${ip}`;
   const now = Date.now();
   const rates = getRateStore();
-  const entry = rates.get(ip);
+  const entry = rates.get(key);
   if (!entry || now - entry.windowStart > RATE_WINDOW_MS) {
-    rates.set(ip, { windowStart: now, count: 1 });
+    rates.set(key, { windowStart: now, count: 1 });
     return true;
   }
   entry.count += 1;
-  return entry.count <= RATE_LIMIT_POSTS;
+  return entry.count <= limit;
 }
 
 function pruneStore(store, rtcStore, remoteStore, pairCodeStore) {
@@ -129,6 +131,11 @@ export default async function handler(req, res) {
       ? req.query.pairCode
       : urlObj.searchParams.get("pairCode") || "";
     if (rawPairCode) {
+      if (!checkRateLimit(req, "paircode", RATE_LIMIT_PAIR_CODE_GETS)) {
+        res.statusCode = 429;
+        res.end(JSON.stringify({ error: "Too many pairing attempts. Wait a minute and try again." }));
+        return;
+      }
       const code = normalizeCode(rawPairCode);
       const sessionId = code.length === 6 ? pairCodeStore.get(code) : undefined;
       const session = sessionId ? remoteStore.get(sessionId) : undefined;
@@ -311,6 +318,15 @@ export default async function handler(req, res) {
         res.statusCode = 400;
         res.end(JSON.stringify({ error: "Missing WebRTC signaling fields" }));
         return;
+      }
+      if (payload.action === "rtc-answer") {
+        const existingBroadcast = store.get(id);
+        const suppliedToken = typeof payload.writeToken === "string" ? payload.writeToken.trim() : "";
+        if (existingBroadcast?.writeToken && suppliedToken !== existingBroadcast.writeToken) {
+          res.statusCode = 403;
+          res.end(JSON.stringify({ error: "Forbidden: invalid broadcast write token for WebRTC answer" }));
+          return;
+        }
       }
       if (!rtcStore.has(id)) {
         rtcStore.set(id, { offers: new Map(), answers: new Map() });

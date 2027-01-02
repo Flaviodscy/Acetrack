@@ -54,10 +54,18 @@ function waitForIceComplete(pc: RTCPeerConnection, timeoutMs = 900): Promise<voi
 
 async function postSignal(action: "rtc-offer" | "rtc-answer", id: string, viewerId: string, sdp: RTCSessionDescriptionInit) {
   try {
+    let writeToken: string | undefined;
+    if (action === "rtc-answer" && typeof window !== "undefined") {
+      try {
+        writeToken = window.localStorage.getItem(`acetrack:broadcast-token:${id}`) || undefined;
+      } catch {
+        writeToken = undefined;
+      }
+    }
     await fetch("/api/live-broadcast", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, id, viewerId, sdp })
+      body: JSON.stringify({ action, id, viewerId, sdp, ...(writeToken ? { writeToken } : {}) })
     });
   } catch {
     // Ignore network errors; BroadcastChannel & Firestore also relay signaling
