@@ -16,18 +16,30 @@ AceTrack should feel real, reliable, minimal, premium, and consistent.
 - Accepted friend requests must appear in the Friends list for both users. The app should recover from accepted requests even if a friendship document is missing.
 - Sending a challenge must create a real incoming challenge for the other user. XP/profile reward failures must not make the challenge action look broken.
 
-## Visual Direction
+## Visual Direction & Mandatory Design System (Always Enforce)
 
-- Mobile-first, responsive on all phone sizes, and spacious on desktop.
-- Minimal, clean, premium, pastel, with tennis-ball green accents.
-- Use generous white space, readable hierarchy, soft cards, and thin tennis-court line graphics.
-- Avoid heavy borders, crowded controls, overlapping text, and tiny tap targets.
-- Cards should be soft and functional, not decorative clutter.
-- Buttons must look consistent across the app and clearly communicate their action.
-- Every page should have readable spacing, no clipped cards, no hidden bottom navigation, and no text overflow.
-- List rows and social cards must never squeeze names, ratings, XP text, or status copy into unreadable columns. If actions do not fit beside identity/content, stack actions below the content with full-width tap targets.
-- Page headings must never be clipped by the top edge, browser chrome, phone frame, or responsive viewport. Keep enough top padding and verify the first line is fully visible.
-- Cards must reveal all of their content. Do not allow buttons, pills, tabs, avatars, charts, or generated share cards to overlap section headings or neighboring cards.
+Every page, component, modal, and future update in AceTrack MUST follow the unified **Sunlit Court & Liquid Glass** design system defined in `.agents/rules/design-system.md` and `src/styles.css`:
+
+1. **Visual Hierarchy:** Every screen has one clear focal element or dominant metric at the top stage; secondary content steps down cleanly in size and contrast. Never let two elements compete equally for primary attention.
+2. **Strict 8-Point Spacing Grid:** Every margin, padding, and gap must be a multiple of `8px` (`0, 8, 16, 24, 32, 40, 48, 64, 104px`). Do not introduce arbitrary spacing values (`4px`, `5px`, `10px`, `12px`, `14px`, `18px`, `22px`, etc.).
+3. **Strict 4-Size Type Scale:** Use at most **4 font sizes** per screen with clear weight contrast:
+   - `48px` (`800`) — Single dominant hero stat / live point score
+   - `24px` (`800`) — Screen titles (`h1`), primary KPI counters, featured card headlines
+   - `16px` (`600–800`) — Card titles, buttons, inputs, body text
+   - `12px` (`500–700`) — Eyebrows (uppercase, `0.08em`), subtitles, captions, badges, metadata
+4. **Full-Bleed Sunlit Court Hero:** Every screen opens with an edge-to-edge deep tennis court emerald hero (`#1d4024` → `#132a18` → `#0c1b0f`) with subtle white architectural court lines, dashed `#cdea5f` net line, and curved `32px` bottom corners sitting over the warm chalk `#f5f7ee` canvas. No boxed header cards floating in blank white space.
+5. **Layered Apple Liquid Glass:**
+   - Hero controls, stat stages, and segmented tabs float over the dark emerald hero as translucent dark-hero glass (`rgba(255,255,255,0.20)` → `rgba(255,255,255,0.07)`, `backdrop-filter: blur(20–24px) saturate(180%)`, thin `1px` specular white rim, soft shadow).
+   - Content cards on `#f5f7ee` warm chalk use frosted light glass (`rgba(255,255,255,0.92)` → `rgba(248,250,239,0.82)`, `border-radius: 24px`, `1px` white rim, subtle elevation shadow).
+   - Primary CTAs use signature electric lime glass (`linear-gradient(135deg, #daf56e, #c1e447)`) with `#16220a` ink.
+   - Mobile & tablet bottom navigation (`< 1024px`) MUST remain a **floating frosted translucent glass island** (`position: absolute`, `border-radius: 999px`, `backdrop-filter: blur(24px) saturate(190%)`, `16px` bottom lift) with **NO solid bar strip** behind or underneath it — page content scrolls full height (`100%`) behind the island.
+6. **Ambient Late-Afternoon Light:** Every hero includes the subtle upper-right golden-hour highlight (`rgba(255, 212, 128, 0.40)` blending through warm lime) and gentle lower-left deep-forest vignette (`rgba(5, 13, 6, 0.54)`).
+7. **Mobile-First & Accessibility (Non-Negotiable):**
+   - Mobile (`390×844`) first, then tablet (`768×1024`) and desktop (`>= 1024px`), with `0px` horizontal overflow.
+   - Every interactive button, tab, chip, input, select, and link must have a tap target `>= 44px` (`48px` on the 8pt grid).
+   - Maintain high readable text contrast on both dark glass (`#ffffff` / `#dcf77c`) and light glass (`#16220a` / `#3e4d33`), and respect `prefers-reduced-transparency: reduce`.
+   - Never add new CSS frameworks or UI libraries without explicit user approval; style using CSS and existing components.
+   - Never clip headings, stack horizontal tabs vertically on desktop, squeeze names into narrow columns, or allow modals/cards to overlap.
 
 ## Screen Expectations
 
