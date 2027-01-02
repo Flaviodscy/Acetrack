@@ -94,6 +94,11 @@ import {
   type PosterAspectRatio
 } from "./lib/atpPosterCanvas";
 import {
+  listAllSupportMessages,
+  replyToSupportMessage
+} from "./backend/supportMessageRepository";
+import type { SupportMessage } from "./types/domain";
+import {
   hasCompletedOnboarding,
   OnboardingIntroModal
 } from "./components/OnboardingIntroModal";
@@ -2655,7 +2660,12 @@ export default function App() {
               cameraClipCount,
               ownerUserId: appUser?.id
             }}
+            userEmail={appUser?.email ?? undefined}
             onRunAction={handleCompanionAction}
+            onNotify={showMessage}
+            onSaveMascot={async (coachMascot) => {
+              await persistProfile({ ...displayProfile, coachMascot }, `Mascot "${coachMascot.name}" saved`);
+            }}
           />
         )}
         {screen === "social" && (
@@ -2869,6 +2879,35 @@ function HomeScreen({
               </button>
             )}
           </div>
+        </article>
+      )}
+
+      {matchRecords.length === 0 && !hasActiveLiveMatch && (
+        <article className="simple-steps-card" aria-label="How to use AceTrack in 3 steps">
+          <p className="eyebrow">New here? It's easy</p>
+          <ol className="simple-steps-list">
+            <li>
+              <span className="simple-step-num" aria-hidden="true">1</span>
+              <div>
+                <strong>Start a match</strong>
+                <small>Type the player names.</small>
+              </div>
+            </li>
+            <li>
+              <span className="simple-step-num" aria-hidden="true">2</span>
+              <div>
+                <strong>Tap who won each point</strong>
+                <small>AceTrack keeps the score. Made a mistake? Tap Undo.</small>
+              </div>
+            </li>
+            <li>
+              <span className="simple-step-num" aria-hidden="true">3</span>
+              <div>
+                <strong>Save and share</strong>
+                <small>Keep your history and make a match card.</small>
+              </div>
+            </li>
+          </ol>
         </article>
       )}
 
@@ -3134,7 +3173,8 @@ function MatchSetupScreen({
           <p className="eyebrow"><span className="status-dot" /> New Match</p>
           <button className="setup-exit-button" onClick={onExit}><X size={16} /> Play</button>
         </div>
-        <h1>Set the court.</h1>
+        <h1>Who's playing?</h1>
+        <p className="setup-hero-steps">Type the names, choose who serves, then tap <b>Start Match</b>.</p>
       </header>
 
       <div className={currentOptions.singles ? "setup-name-grid singles" : "setup-name-grid doubles"}>
@@ -3168,8 +3208,8 @@ function MatchSetupScreen({
       </div>
 
       <div className="setup-toggle-row">
-        <label><input checked={currentOptions.customNames} onChange={(event) => onUpdate({ ...currentOptions, customNames: event.target.checked })} type="checkbox" /> Custom Names</label>
-        <label><input checked={currentOptions.singles} onChange={(event) => toggleSingles(event.target.checked)} type="checkbox" /> Singles</label>
+        <label title="Turn on to type your own player names"><input checked={currentOptions.customNames} onChange={(event) => onUpdate({ ...currentOptions, customNames: event.target.checked })} type="checkbox" /> Type names</label>
+        <label title="On: 1 vs 1. Off: doubles (2 vs 2)"><input checked={currentOptions.singles} onChange={(event) => toggleSingles(event.target.checked)} type="checkbox" /> Singles (1 vs 1)</label>
         <button className="sound-pill" onClick={() => onUpdate({ ...currentOptions, soundEnabled: !currentOptions.soundEnabled })}>
           {currentOptions.soundEnabled ? <Volume2 size={17} /> : <VolumeX size={17} />} Sound
         </button>
@@ -3177,27 +3217,6 @@ function MatchSetupScreen({
           {currentOptions.voiceEnabled ? <Mic size={17} /> : <MicOff size={17} />} Voice Umpire
         </button>
       </div>
-
-      <section className="setup-choice-section scoring-control-section">
-        <h2>Game controls</h2>
-        <div className="scoring-control-grid">
-          <article className="scoring-control-card">
-            <span><Radio size={18} /></span>
-            <strong>Tripod scoreboard</strong>
-            <p>Start the match and keep this phone visible from the court.</p>
-          </article>
-          <article className="scoring-control-card">
-            <span><Mic size={18} /></span>
-            <strong>Voice or touch</strong>
-            <p>Say “point player 1”, “ace player 2”, or tap the scoring buttons.</p>
-          </article>
-          <article className="scoring-control-card">
-            <span><Smartphone size={18} /></span>
-            <strong>2nd phone / Watch remote</strong>
-            <p>Pair before mounting high on a fence or tripod to aim lines, lock AI, and score remotely.</p>
-          </article>
-        </div>
-      </section>
 
       <section className="setup-choice-section">
         <h2>Who serves first?</h2>
@@ -3216,19 +3235,49 @@ function MatchSetupScreen({
         </div>
       </section>
 
-      <button className="tripod-setup-cta" type="button" onClick={() => onStartTripodSetup(currentOptions)}>
-        <Smartphone size={18} />
-        <div>
-          <strong>High Tripod Setup · Pair Phone or Watch</strong>
-          <span>Starts AI Camera + shows QR &amp; 6-digit code before mounting</span>
-        </div>
-      </button>
       <div className="setup-bottom-actions">
         <button className="hero-action match-start-button" onClick={() => onStart(currentOptions)}>Start Match</button>
-        <button className="ghost-button setup-pair-join-btn" type="button" onClick={onOpenPairRemote}>
-          <Radio size={15} /> Control Another Tripod · 6-Digit Code
-        </button>
       </div>
+
+      <details className="simple-more setup-more-options">
+        <summary>
+          <span>More ways to play</span>
+          <small>2nd phone camera, remote control and how scoring works</small>
+        </summary>
+        <div className="simple-more-body">
+          <section className="setup-choice-section scoring-control-section">
+            <h2>How scoring works</h2>
+            <div className="scoring-control-grid">
+              <article className="scoring-control-card">
+                <span><Radio size={18} /></span>
+                <strong>Tripod scoreboard</strong>
+                <p>Start the match and keep this phone visible from the court.</p>
+              </article>
+              <article className="scoring-control-card">
+                <span><Mic size={18} /></span>
+                <strong>Voice or touch</strong>
+                <p>Say “point player 1”, “ace player 2”, or tap the scoring buttons.</p>
+              </article>
+              <article className="scoring-control-card">
+                <span><Smartphone size={18} /></span>
+                <strong>2nd phone / Watch remote</strong>
+                <p>Pair before mounting high on a fence or tripod to aim lines, lock AI, and score remotely.</p>
+              </article>
+            </div>
+          </section>
+
+          <button className="tripod-setup-cta" type="button" onClick={() => onStartTripodSetup(currentOptions)}>
+            <Smartphone size={18} />
+            <div>
+              <strong>Film with a 2nd phone (Tripod Setup)</strong>
+              <span>Starts the AI Camera and shows a QR code + 6-digit code to pair your other phone or watch</span>
+            </div>
+          </button>
+          <button className="ghost-button setup-pair-join-btn" type="button" onClick={onOpenPairRemote}>
+            <Radio size={15} /> Use this phone as a remote · 6-digit code
+          </button>
+        </div>
+      </details>
     </section>
   );
 }
@@ -3386,7 +3435,7 @@ function LiveMatchScreen({
           )}
           {featureFlags.aiCamera && (
             <button className={aiCameraOpen ? "audio-toggle-active" : ""} onClick={onToggleAiCamera} title="AI Camera & Live Score">
-              <Video size={14} /> AI Score
+              <Video size={14} /> AI Camera
             </button>
           )}
           {featureFlags.liveFeedUrl && (
@@ -3408,9 +3457,9 @@ function LiveMatchScreen({
               <Smartphone size={14} /> Remote
             </button>
           )}
-          <button onClick={onNewMatch}><Play size={14} /> New</button>
-          <button onClick={onExit}><LogOut size={14} /> Exit</button>
-          <button className="danger" onClick={() => setConfirmEndOpen(true)}><Trophy size={14} /> End</button>
+          <button onClick={onNewMatch} title="Start a new match from zero"><Play size={14} /> New match</button>
+          <button onClick={onExit} title="Leave for now — the score is kept. Resume anytime from Play."><LogOut size={14} /> Pause</button>
+          <button className="danger" onClick={() => setConfirmEndOpen(true)} title="Finish the match and see the results"><Trophy size={14} /> Finish</button>
         </div>
       </div>
 
@@ -3466,6 +3515,19 @@ function LiveMatchScreen({
           onUndoPoint={onUndo}
         />
       )}
+      <LiveStatsCard
+        match={match}
+        matchStats={matchStats}
+        serveStats={serveStats}
+        momentumChart={<MomentumChart history={match.history} finalState={match} />}
+      />
+      {(featureFlags.liveFeedUrl || featureFlags.watchRemote || featureFlags.voiceScoring) && (
+      <details className="simple-more live-extras" open={liveBroadcastUrl ? true : undefined}>
+        <summary>
+          <span>More tools</span>
+          <small>Share the live score, use a 2nd phone as a remote, voice commands</small>
+        </summary>
+        <div className="simple-more-body">
       {featureFlags.liveFeedUrl && (
       <article className={liveBroadcastUrl ? "live-link-card is-active" : "live-link-card"}>
         <div className="live-link-copy">
@@ -3520,12 +3582,6 @@ function LiveMatchScreen({
         </div>
       </article>
       )}
-      <LiveStatsCard
-        match={match}
-        matchStats={matchStats}
-        serveStats={serveStats}
-        momentumChart={<MomentumChart history={match.history} finalState={match} />}
-      />
       {featureFlags.watchRemote && (
       <article className="watch-remote-card">
         <div>
@@ -3583,6 +3639,15 @@ function LiveMatchScreen({
           <button key={command} onClick={() => onVoiceCommand(command)}>{label}</button>
         ))}
       </div>
+      )}
+        </div>
+      </details>
+      )}
+
+      {match.history.length < 3 && matchWinner === undefined && (
+        <p className="live-first-hint" role="note">
+          <b>Tap the player who won the point.</b> Made a mistake? Tap <b>Undo</b>.
+        </p>
       )}
 
       <div className="point-actions">
@@ -3683,13 +3748,13 @@ function LiveMatchScreen({
       {matchWinner !== undefined && <button className="ghost-button" onClick={onComplete}>View recap</button>}
 
       {confirmEndOpen && (
-        <div className="confirm-modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm End Match">
+        <div className="confirm-modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm Finish Match">
           <div className="confirm-modal-card">
-            <p className="eyebrow"><AlertTriangle size={14} /> Confirm Courtside Action</p>
-            <h2>End this match?</h2>
+            <p className="eyebrow"><AlertTriangle size={14} /> Finish Match</p>
+            <h2>Finish this match?</h2>
             <p>
               <strong>{sideLabels[0]} vs {sideLabels[1]}</strong> · {getLiveScoreSummary(match)} ({pointDisplay[0]}–{pointDisplay[1]}).
-              Ending marks this match as <b>Completed</b> and opens your match summary to save.
+              This opens your final summary so you can save the match or create a share card.
             </p>
             <div className="confirm-modal-actions">
               <button type="button" className="ghost-button" onClick={() => setConfirmEndOpen(false)}>
@@ -3703,7 +3768,7 @@ function LiveMatchScreen({
                   onEndMatch();
                 }}
               >
-                <Trophy size={16} /> End Match
+                <Trophy size={16} /> Finish Match
               </button>
             </div>
           </div>
@@ -3810,39 +3875,54 @@ function CompleteScreen({
           )}
         </div>
 
-        <FeedbackCard
-          feedback={feedback}
-          skills={profile.skills}
-          subtitle="Have your opponent use up to five tokens for your skills. Each vote adds a 1% match-points bonus."
-          summary={feedbackSummary}
-          title={`Opponent votes for ${playerNames[0]}`}
-          onChange={onSkillFeedback}
-        />
-
-        <FeedbackCard
-          feedback={opponentFeedback}
-          skills={profile.skills.map(([skill]) => [skill, 0] as [string, number])}
-          showSkillValue={false}
-          subtitle={`Your vote for ${playerNames[1]} is saved with the match card. It does not change your own skills.`}
-          summary={opponentFeedbackSummary}
-          title={`You vote for ${playerNames[1]}`}
-          onChange={onOpponentSkillFeedback}
-        />
-
-        <div className="stack">
+        <div className="stack complete-primary-actions">
           <button
             className={isSaved ? "hero-action compact is-saved-btn" : "hero-action compact"}
             disabled={isSaved || isSaving}
             onClick={onSave}
           >
-            {isSaved ? <><Check size={20} /> Saved</> : isSaving ? "Saving..." : <><Bookmark size={20} /> Save Match</>}
+            {isSaved ? <><Check size={20} /> Match Saved</> : isSaving ? "Saving..." : <><Bookmark size={20} /> Save Match</>}
           </button>
-          <p className="save-status">{saveStatus || `Backend: ${backendMode === "firebase" ? "Firebase" : "local"}`}</p>
+          <p className="save-status">
+            {saveStatus ||
+              (isSaved
+                ? backendMode === "firebase"
+                  ? "Saved to your cloud account"
+                  : "Saved on this device"
+                : "Tap Save Match to keep this result in your history")}
+          </p>
           <div className="button-pair">
             <button className="ghost-button" onClick={() => onNavigate("highlights")}><Share2 size={18} /> Create Share Card</button>
-            <button className="ghost-button" onClick={() => onNavigate("highlights")}><Play size={18} /> View Match Cards</button>
+            <button className="ghost-button" onClick={() => onNavigate("home")}><Home size={18} /> Back to Play</button>
           </div>
         </div>
+
+        <details className="simple-more complete-feedback-more">
+          <summary>
+            <span>Rate each other&apos;s skills (optional)</span>
+            <small>Give up to 5 quick votes for bonus points</small>
+          </summary>
+          <div className="simple-more-body">
+            <FeedbackCard
+              feedback={feedback}
+              skills={profile.skills}
+              subtitle="Have your opponent use up to five tokens for your skills. Each vote adds a 1% match-points bonus."
+              summary={feedbackSummary}
+              title={`Opponent votes for ${playerNames[0]}`}
+              onChange={onSkillFeedback}
+            />
+
+            <FeedbackCard
+              feedback={opponentFeedback}
+              skills={profile.skills.map(([skill]) => [skill, 0] as [string, number])}
+              showSkillValue={false}
+              subtitle={`Your vote for ${playerNames[1]} is saved with the match card. It does not change your own skills.`}
+              summary={opponentFeedbackSummary}
+              title={`You vote for ${playerNames[1]}`}
+              onChange={onOpponentSkillFeedback}
+            />
+          </div>
+        </details>
       </div>
     </section>
   );
@@ -3942,7 +4022,9 @@ function HighlightsScreen({
     const acesCount = (targetRecord.stats?.aces?.[0] || 0) + (targetRecord.stats?.aces?.[1] || 0);
     const winnersCount = (targetRecord.stats?.winners?.[0] || 0) + (targetRecord.stats?.winners?.[1] || 0);
     if (commentaryStyle === "professional") {
-      return `${winnerName} controlled the baseline with ${winnersCount} winners to seal the match over ${opponentName}.`;
+      return winnersCount > 0
+        ? `${winnerName} controlled the baseline with ${winnersCount} winners to seal the match over ${opponentName}.`
+        : `${winnerName} stayed solid from the baseline to seal the match over ${opponentName}.`;
     }
     if (commentaryStyle === "dramatic") {
       return `Under clutch pressure, ${winnerName} closed out a thrilling battle against ${opponentName}.`;
@@ -3950,7 +4032,9 @@ function HighlightsScreen({
     if (commentaryStyle === "cocky") {
       return `Baseline clinic — ${winnerName} dictated the pace from start to finish against ${opponentName}.`;
     }
-    return `Written in the stars: ${winnerName} fired ${acesCount} aces to claim the win.`;
+    return acesCount > 0
+      ? `Written in the stars: ${winnerName} fired ${acesCount} aces to claim the win.`
+      : `Written in the stars: ${winnerName} claimed a statement win over ${opponentName}.`;
   }
 
   useEffect(() => {
@@ -4301,41 +4385,49 @@ function HighlightsScreen({
                   )}
                 </div>
               </div>
-              <div className="customizer-group">
-                <span className="group-label">Analytics:</span>
-                <div className="pill-buttons">
-                  <button className={showSets ? "active" : ""} onClick={() => setShowSets(!showSets)}>Set Scores</button>
-                  <button className={showStats ? "active" : ""} onClick={() => setShowStats(!showStats)}>Match Stats</button>
-                  <button className={showCourt ? "active" : ""} onClick={() => setShowCourt(!showCourt)}>Shot Tracker</button>
+              <details className="simple-more share-more-options">
+                <summary>
+                  <span>More card options</span>
+                  <small>Stats shown, coach caption, badge sticker, animation</small>
+                </summary>
+                <div className="simple-more-body">
+                  <div className="customizer-group">
+                    <span className="group-label">Analytics:</span>
+                    <div className="pill-buttons">
+                      <button className={showSets ? "active" : ""} onClick={() => setShowSets(!showSets)}>Set Scores</button>
+                      <button className={showStats ? "active" : ""} onClick={() => setShowStats(!showStats)}>Match Stats</button>
+                      <button className={showCourt ? "active" : ""} onClick={() => setShowCourt(!showCourt)}>Shot Tracker</button>
+                    </div>
+                  </div>
+                  <div className="customizer-group">
+                    <span className="group-label">Coach Caption:</span>
+                    <div className="pill-buttons">
+                      <button className={commentaryStyle === "none" ? "active" : ""} onClick={() => setCommentaryStyle("none")}>None</button>
+                      <button className={commentaryStyle === "professional" ? "active" : ""} onClick={() => setCommentaryStyle("professional")}>Pro Coach</button>
+                      <button className={commentaryStyle === "dramatic" ? "active" : ""} onClick={() => setCommentaryStyle("dramatic")}>Dramatic</button>
+                      <button className={commentaryStyle === "cocky" ? "active" : ""} onClick={() => setCommentaryStyle("cocky")}>Cocky</button>
+                      <button className={commentaryStyle === "epic" ? "active" : ""} onClick={() => setCommentaryStyle("epic")}>Epic</button>
+                    </div>
+                  </div>
+                  <div className="customizer-group">
+                    <span className="group-label">Badge Sticker:</span>
+                    <div className="pill-buttons">
+                      <button className={sticker === "none" ? "active" : ""} onClick={() => setSticker("none")}>None</button>
+                      <button className={sticker === "winner" ? "active" : ""} onClick={() => setSticker("winner")}>Champion</button>
+                      <button className={sticker === "ace" ? "active" : ""} onClick={() => setSticker("ace")}>Ace King</button>
+                      <button className={sticker === "matchpoint" ? "active" : ""} onClick={() => setSticker("matchpoint")}>Match Point</button>
+                      <button className={sticker === "unbeatable" ? "active" : ""} onClick={() => setSticker("unbeatable")}>Unbeatable</button>
+                    </div>
+                  </div>
+                  <div className="customizer-group">
+                    <span className="group-label">Animations:</span>
+                    <div className="pill-buttons">
+                      <button className={isAnimated ? "active" : ""} onClick={() => setIsAnimated(true)}>Enabled</button>
+                      <button className={!isAnimated ? "active" : ""} onClick={() => setIsAnimated(false)}>Disabled</button>
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <div className="customizer-group">
-                <span className="group-label">AI Coach Tone:</span>
-                <div className="pill-buttons">
-                  <button className={commentaryStyle === "none" ? "active" : ""} onClick={() => setCommentaryStyle("none")}>None</button>
-                  <button className={commentaryStyle === "professional" ? "active" : ""} onClick={() => setCommentaryStyle("professional")}>Pro Coach</button>
-                  <button className={commentaryStyle === "dramatic" ? "active" : ""} onClick={() => setCommentaryStyle("dramatic")}>Dramatic</button>
-                  <button className={commentaryStyle === "cocky" ? "active" : ""} onClick={() => setCommentaryStyle("cocky")}>Cocky</button>
-                  <button className={commentaryStyle === "epic" ? "active" : ""} onClick={() => setCommentaryStyle("epic")}>Epic</button>
-                </div>
-              </div>
-              <div className="customizer-group">
-                <span className="group-label">Overlay Sticker:</span>
-                <div className="pill-buttons">
-                  <button className={sticker === "none" ? "active" : ""} onClick={() => setSticker("none")}>None</button>
-                  <button className={sticker === "winner" ? "active" : ""} onClick={() => setSticker("winner")}>Champion</button>
-                  <button className={sticker === "ace" ? "active" : ""} onClick={() => setSticker("ace")}>Ace King</button>
-                  <button className={sticker === "matchpoint" ? "active" : ""} onClick={() => setSticker("matchpoint")}>Match Point</button>
-                  <button className={sticker === "unbeatable" ? "active" : ""} onClick={() => setSticker("unbeatable")}>Unbeatable</button>
-                </div>
-              </div>
-              <div className="customizer-group">
-                <span className="group-label">Animations:</span>
-                <div className="pill-buttons">
-                  <button className={isAnimated ? "active" : ""} onClick={() => setIsAnimated(true)}>Enabled</button>
-                  <button className={!isAnimated ? "active" : ""} onClick={() => setIsAnimated(false)}>Disabled</button>
-                </div>
-              </div>
+              </details>
             </div>
 
             <div className={`share-img-preview ${ratio === '9:16' ? 'is-story' : ''}`}>
@@ -6719,16 +6811,16 @@ function AccountScreen({
         <h1>{isEntry ? "Track every point." : isRegistered ? "Your AceTrack account." : "Save every match."}</h1>
         <p>
           {isEntry
-            ? "One-tap courtside scoring, honest serve stats, AI line calls, and cloud match history."
+            ? "Simple tennis scoring for every player — works offline on any court."
             : isGuest
-              ? "Upgrade your guest session to keep every match, badge, and XP synced across devices."
-              : "Manage your verified email, login session, and saved match data."}
+              ? "Create a free account to keep your matches and coach mascot synced across devices."
+              : "Manage your email, sign-in session, and saved match data."}
         </p>
         {isEntry && (
           <ul className="entry-feature-highlights" aria-label="AceTrack highlights">
-            <li><Check size={15} /> 1-tap courtside point &amp; serve stats</li>
-            <li><Check size={15} /> Retro-tag Aces, Winners &amp; Errors anytime</li>
-            <li><Check size={15} /> Cloud match sync &amp; shareable analytics posters</li>
+            <li><Check size={15} /> Tap once to score every point — Undo anytime</li>
+            <li><Check size={15} /> Track serves, aces, and winners at your own pace</li>
+            <li><Check size={15} /> Save match history and share photo match cards</li>
           </ul>
         )}
       </header>
@@ -6983,7 +7075,63 @@ function AdminScreen({
   const [profiles, setProfiles] = useState<AdminUserProfile[]>([]);
   const [bannerDraft, setBannerDraft] = useState(featureFlags.announcementBanner || "");
   const [savingFlags, setSavingFlags] = useState(false);
+  const [supportMessages, setSupportMessages] = useState<SupportMessage[]>([]);
+  const [loadingSupport, setLoadingSupport] = useState(false);
+  const [supportFilter, setSupportFilter] = useState<"open" | "all">("open");
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [replyingId, setReplyingId] = useState<string | null>(null);
   const aiSamples = useMemo(() => listAiFeedbackSamples(), [featureFlags.updatedAt]);
+
+  async function refreshSupportInbox() {
+    setLoadingSupport(true);
+    try {
+      const items = await listAllSupportMessages();
+      setSupportMessages(items);
+    } finally {
+      setLoadingSupport(false);
+    }
+  }
+
+  useEffect(() => {
+    void refreshSupportInbox();
+  }, []);
+
+  async function handleAdminSupportReply(item: SupportMessage, nextStatus: "replied" | "resolved") {
+    const replyText = (replyDrafts[item.id] ?? item.adminReply ?? "").trim();
+    if (nextStatus === "replied" && !replyText) {
+      onAction("Type a reply message first");
+      return;
+    }
+    setReplyingId(item.id);
+    try {
+      await replyToSupportMessage(item.id, replyText, nextStatus);
+      setSupportMessages((prev) =>
+        prev.map((m) =>
+          m.id === item.id
+            ? {
+                ...m,
+                status: nextStatus,
+                adminReply: replyText || m.adminReply,
+                updatedAt: new Date().toISOString()
+              }
+            : m
+        )
+      );
+      setReplyDrafts((prev) => ({ ...prev, [item.id]: "" }));
+      onAction(nextStatus === "resolved" ? "Support ticket marked resolved" : "Reply sent to user");
+    } finally {
+      setReplyingId(null);
+    }
+  }
+
+  const openSupportCount = useMemo(
+    () => supportMessages.filter((m) => m.status === "open").length,
+    [supportMessages]
+  );
+  const visibleSupportMessages = useMemo(
+    () => (supportFilter === "open" ? supportMessages.filter((m) => m.status !== "resolved") : supportMessages),
+    [supportMessages, supportFilter]
+  );
 
   useEffect(() => {
     setBannerDraft(featureFlags.announcementBanner || "");
@@ -7304,6 +7452,107 @@ function AdminScreen({
             <Download size={16} /> Export JSON
           </button>
         </div>
+      </article>
+
+      <article className="admin-support-inbox">
+        <div className="section-row">
+          <div>
+            <p className="eyebrow">From AI Coach Chat</p>
+            <h2>
+              Admin Support Inbox{" "}
+              {openSupportCount > 0 && <span className="support-open-badge">{openSupportCount} open</span>}
+            </h2>
+          </div>
+          <div className="admin-support-controls">
+            <button
+              type="button"
+              className={supportFilter === "open" ? "coach-chip active" : "coach-chip"}
+              onClick={() => setSupportFilter("open")}
+            >
+              Active
+            </button>
+            <button
+              type="button"
+              className={supportFilter === "all" ? "coach-chip active" : "coach-chip"}
+              onClick={() => setSupportFilter("all")}
+            >
+              All ({supportMessages.length})
+            </button>
+            <button
+              type="button"
+              className="ghost-button"
+              disabled={loadingSupport}
+              onClick={() => void refreshSupportInbox()}
+            >
+              <RotateCcw size={14} /> Refresh
+            </button>
+          </div>
+        </div>
+
+        {visibleSupportMessages.length === 0 ? (
+          <p className="admin-support-empty">
+            {loadingSupport
+              ? "Loading support messages..."
+              : "No support messages here yet. Users can message you directly from the AI Coach Support button."}
+          </p>
+        ) : (
+          <div className="admin-support-list">
+            {visibleSupportMessages.map((item) => (
+              <div key={item.id} className="admin-support-card">
+                <div className="admin-support-meta">
+                  <div>
+                    <strong>{item.userName}</strong>
+                    {item.userEmail && <span> · {item.userEmail}</span>}
+                    {item.mascotName && <span> · via {item.mascotName}</span>}
+                  </div>
+                  <div className="admin-support-badges">
+                    <span className="support-cat-tag">{item.category}</span>
+                    <span className={`support-status-pill is-${item.status}`}>{item.status}</span>
+                  </div>
+                </div>
+                <p className="admin-support-body">{item.message}</p>
+                {item.recentContext && (
+                  <details className="admin-support-context">
+                    <summary>Recent Coach chat context</summary>
+                    <pre>{item.recentContext}</pre>
+                  </details>
+                )}
+                {item.adminReply && (
+                  <div className="coach-support-reply">
+                    <strong>Your reply:</strong>
+                    <p>{item.adminReply}</p>
+                  </div>
+                )}
+                <div className="admin-support-reply-row">
+                  <input
+                    type="text"
+                    value={replyDrafts[item.id] ?? ""}
+                    onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                    placeholder="Write a reply back to this player..."
+                  />
+                  <button
+                    type="button"
+                    className="hero-action compact"
+                    disabled={replyingId === item.id}
+                    onClick={() => void handleAdminSupportReply(item, "replied")}
+                  >
+                    <Send size={14} /> Reply
+                  </button>
+                  {item.status !== "resolved" && (
+                    <button
+                      type="button"
+                      className="ghost-button"
+                      disabled={replyingId === item.id}
+                      onClick={() => void handleAdminSupportReply(item, "resolved")}
+                    >
+                      <Check size={14} /> Resolve
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </article>
 
       <div className="admin-stats">

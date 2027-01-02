@@ -21,7 +21,7 @@ function checkCoachRateLimit(req) {
   return true;
 }
 
-async function callOpenAiCompatible({ url, apiKey, model, systemPrompt, recent, timeoutMs = 6500 }) {
+async function callOpenAiCompatible({ url, apiKey, model, systemPrompt, recent, timeoutMs = 4000 }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -51,7 +51,7 @@ async function callOpenAiCompatible({ url, apiKey, model, systemPrompt, recent, 
   }
 }
 
-async function callGeminiFree({ apiKey, systemPrompt, recent, timeoutMs = 6500 }) {
+async function callGeminiFree({ apiKey, systemPrompt, recent, timeoutMs = 4000 }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -147,9 +147,15 @@ export default async function handler(req, res) {
           .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
           .map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }))
       : [];
+    const mascotName = String(parsed?.mascot?.name || "Ace").trim().slice(0, 24) || "Ace";
+    const mascotDirective = String(parsed?.mascot?.personalityDirective || "")
+      .trim()
+      .slice(0, 260);
     const systemPrompt = [
-      "You are AceTrack AI Coach, a concise, practical, encouraging tennis companion.",
+      `You are ${mascotName}, the user's customizable AceTrack tennis mascot and AI Coach.`,
+      mascotDirective || "Speak as a warm, concise, practical, encouraging tennis companion.",
       "Ground every statistic strictly in the player telemetry below. NEVER invent match scores, stats, or players.",
+      "If the user asks for human support, wants to contact the app owner/admin, or wants to report a bug/feature idea, let them know they can tap 'Message Admin Support' right below to message the admin directly.",
       "Reply in the same language the player wrote in (Portuguese or English).",
       "Keep replies to 2–4 crisp sentences or short bullets.",
       "",

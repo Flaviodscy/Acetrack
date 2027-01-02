@@ -1,5 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Send, Sparkles, SlidersHorizontal, Trash2, ChevronDown, ChevronUp } from "lucide-react";
+import {
+  Send,
+  Sparkles,
+  SlidersHorizontal,
+  Trash2,
+  ChevronDown,
+  ChevronUp,
+  Palette,
+  LifeBuoy,
+  Check,
+  X
+} from "lucide-react";
 import {
   buildTelemetrySummary,
   createWelcomeMessage,
@@ -12,8 +23,28 @@ import {
   type CourtSurface,
   type OpponentStyle
 } from "../lib/aiCompanion";
+import {
+  MASCOT_ACCESSORIES,
+  MASCOT_ARCHETYPES,
+  MASCOT_PALETTES,
+  MASCOT_PERSONALITIES,
+  getPersonalitySpec,
+  normalizeMascotConfig,
+  resolveActiveMascot,
+  saveLocalMascotConfig
+} from "../lib/coachMascot";
+import {
+  listMySupportMessages,
+  submitSupportMessage
+} from "../backend/supportMessageRepository";
 import { getPointDisplay } from "../lib/tennisScoring";
 import { safeRandomId } from "../lib/safeId";
+import type {
+  CoachMascotConfig,
+  SupportMessage,
+  SupportMessageCategory
+} from "../types/domain";
+import { CoachMascotAvatar, type MascotMood } from "./CoachMascotAvatar";
 import { CoachingTipsCard } from "./TennisNewsCard";
 
 const STORAGE_KEY = "acetrack:ai-companion-messages";
@@ -29,11 +60,19 @@ const OPPONENT_STYLES: OpponentStyle[] = [
 ];
 
 const STARTER_PROMPTS = [
-  "Analyze my matches",
-  "Live match tip",
-  "Serve drill",
-  "How do I use AI Camera?",
-  "Clay court strategy"
+  "Review my matches",
+  "Tip for this match",
+  "Serve practice drill",
+  "How does AI Camera work?",
+  "Clay court tips",
+  "Contact Admin Support"
+];
+
+const SUPPORT_CATEGORIES: Array<{ id: SupportMessageCategory; label: string }> = [
+  { id: "support", label: "Support" },
+  { id: "bug", label: "Bug Report" },
+  { id: "feature", label: "Feature Idea" },
+  { id: "question", label: "Question" }
 ];
 
 function loadSavedMessages(): CompanionMessage[] {
@@ -57,17 +96,40 @@ function saveMessages(messages: CompanionMessage[]) {
 
 export function AiCompanionChat({
   context,
-  onRunAction
+  userEmail,
+  onRunAction,
+  onSaveMascot,
+  onNotify
 }: {
   context: CompanionContext;
+  userEmail?: string;
   onRunAction: (action: CompanionActionType) => void;
+  onSaveMascot?: (config: CoachMascotConfig) => Promise<void> | void;
+  onNotify?: (message: string) => void;
 }) {
+  const [mascot, setMascot] = useState<CoachMascotConfig>(() =>
+    resolveActiveMascot(context.profile.coachMascot)
+  );
+  const [mascotDraft, setMascotDraft] = useState<CoachMascotConfig>(() =>
+    resolveActiveMascot(context.profile.coachMascot)
+  );
+  const [showStudio, setShowStudio] = useState(false);
+  const [savingMascot, setSavingMascot] = useState(false);
+
+  const [showSupport, setShowSupport] = useState(false);
+  const [supportCategory, setSupportCategory] = useState<SupportMessageCategory>("support");
+  const [supportText, setSupportText] = useState("");
+  const [includeChatContext, setIncludeChatContext] = useState(true);
+  const [sendingSupport, setSendingSupport] = useState(false);
+  const [mySupportTickets, setMySupportTickets] = useState<SupportMessage[]>([]);
+
   const [messages, setMessages] = useState<CompanionMessage[]>(() => {
     const saved = loadSavedMessages();
     return saved.length > 0 ? saved : [createWelcomeMessage(context)];
   });
   const [draft, setDraft] = useState("");
   const [isThinking, setIsThinking] = useState(false);
+  const [justReplied, setJustReplied] = useState(false);
   const [showBuilder, setShowBuilder] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth >= 1024 : false
   );
@@ -76,9 +138,51 @@ export function AiCompanionChat({
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    if (context.profile.coachMascot) {
+      const resolved = resolveActiveMascot(context.profile.coachMascot);
+      setMascot(resolved);
+      if (!showStudio) {
+        setMascotDraft(resolved);
+      }
+    }
+  }, [context.profile.coachMascot, showStudio]);
+
+  useEffect(() => {
+    if (!showSupport) return;
+    let active = true;
+    void listMySupportMessages(context.ownerUserId).then((items) => {
+      if (active) setMySupportTickets(items);
+    });
+    return () => {
+      active = false;
+    };
+  }, [showSupport, context.ownerUserId]);
+
+  useEffect(() => {
     saveMessages(messages);
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, isThinking]);
+
+  const activeContext = useMemo<CompanionContext>(
+    () => ({
+      ...context,
+      profile: {
+        ...context.profile,
+        coachMascot: mascot
+      }
+    }),
+    [context, mascot]
+  );
+
+  const personalitySpec = useMemo(() => getPersonalitySpec(mascot.personality), [mascot.personality]);
+
+  const mascotMood: MascotMood = isThinking
+    ? "thinking"
+    : showSupport
+      ? "support"
+      : justReplied
+        ? "happy"
+        : "idle";
 
   const telemetryLine = useMemo(() => {
     if (context.isMatchLive && context.liveMatch) {
@@ -86,11 +190,25 @@ export function AiCompanionChat({
       return `Live: ${context.liveMatch.currentSet.games[0]}–${context.liveMatch.currentSet.games[1]} (${p0}–${p1})`;
     }
     const mCount = context.matchRecords.length;
-    return `${mCount} saved match${mCount === 1 ? "" : "es"} · ${context.cameraClipCount} clip${context.cameraClipCount === 1 ? "" : "s"} · ${context.profile.xp} Ace XP`;
-  }, [context]);
+    return `${personalitySpec.label} · ${mCount} match${mCount === 1 ? "" : "es"} · ${context.profile.xp} XP`;
+  }, [context, personalitySpec.label]);
 
   function appendMessage(msg: CompanionMessage) {
     setMessages((current) => [...current, msg].slice(-MAX_MESSAGES));
+  }
+
+  function triggerHappyMood() {
+    setJustReplied(true);
+    window.setTimeout(() => setJustReplied(false), 2400);
+  }
+
+  function handleActionClick(actionType: CompanionActionType) {
+    if (actionType === "open-support") {
+      setShowStudio(false);
+      setShowSupport(true);
+      return;
+    }
+    onRunAction(actionType);
   }
 
   async function submitPrompt(rawText: string) {
@@ -109,16 +227,22 @@ export function AiCompanionChat({
     setDraft("");
     setIsThinking(true);
 
-    const localFallback = generateCompanionReply(text, context);
+    const localFallback = generateCompanionReply(text, activeContext);
 
     try {
       const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 3500);
+      const timer = window.setTimeout(() => controller.abort(), 9000);
       const response = await fetch("/api/coach-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          telemetry: buildTelemetrySummary(context),
+          telemetry: buildTelemetrySummary(activeContext),
+          mascot: {
+            name: mascot.name,
+            archetype: mascot.archetype,
+            personality: mascot.personality,
+            personalityDirective: personalitySpec.promptDirective
+          },
           messages: historySnapshot.slice(-10).map((m) => ({ role: m.role, content: m.content }))
         }),
         signal: controller.signal
@@ -136,6 +260,7 @@ export function AiCompanionChat({
             actions: localFallback.actions
           });
           setIsThinking(false);
+          triggerHappyMood();
           return;
         }
       }
@@ -150,6 +275,7 @@ export function AiCompanionChat({
       ...localFallback
     });
     setIsThinking(false);
+    triggerHappyMood();
   }
 
   function handleFormSubmit(event: FormEvent) {
@@ -164,7 +290,7 @@ export function AiCompanionChat({
       content: `Build a ${surface} court gameplan vs ${opponentStyle}.`,
       createdAt: new Date().toISOString()
     };
-    const plan = generateGameplan(surface, opponentStyle, context);
+    const plan = generateGameplan(surface, opponentStyle, activeContext);
     const botMessage: CompanionMessage = {
       id: `a-${safeRandomId()}`,
       role: "assistant",
@@ -172,96 +298,429 @@ export function AiCompanionChat({
       ...plan
     };
     setMessages((current) => [...current, userMessage, botMessage].slice(-MAX_MESSAGES));
+    triggerHappyMood();
   }
 
   function clearChat() {
-    const welcome = createWelcomeMessage(context);
+    const welcome = createWelcomeMessage(activeContext);
     setMessages([welcome]);
     saveMessages([welcome]);
+  }
+
+  function openMascotStudio() {
+    setMascotDraft(mascot);
+    setShowSupport(false);
+    setShowStudio((prev) => !prev);
+  }
+
+  function openSupportDrawer() {
+    setShowStudio(false);
+    setShowSupport((prev) => !prev);
+  }
+
+  async function handleSaveMascot() {
+    const next = normalizeMascotConfig({ ...mascotDraft, customized: true });
+    setSavingMascot(true);
+    try {
+      setMascot(next);
+      saveLocalMascotConfig(next);
+      if (onSaveMascot) {
+        await onSaveMascot(next);
+      }
+      setShowStudio(false);
+      triggerHappyMood();
+      const spec = getPersonalitySpec(next.personality);
+      appendMessage({
+        id: `a-${safeRandomId()}`,
+        role: "assistant",
+        content: `Hey ${context.profile.name}! I'm ${next.name} now — ${spec.greetingPrefix}`,
+        createdAt: new Date().toISOString(),
+        source: "on-device"
+      });
+      onNotify?.(`Coach mascot "${next.name}" saved`);
+    } finally {
+      setSavingMascot(false);
+    }
+  }
+
+  async function handleSendSupportMessage(event: FormEvent) {
+    event.preventDefault();
+    if (!supportText.trim() || sendingSupport) return;
+
+    setSendingSupport(true);
+    try {
+      const recentContext = includeChatContext
+        ? messages
+            .slice(-4)
+            .map((m) => `${m.role === "user" ? "User" : mascot.name}: ${m.content.slice(0, 220)}`)
+            .join("\n")
+        : undefined;
+
+      const { item, syncedToCloud } = await submitSupportMessage({
+        userId: context.ownerUserId,
+        userName: context.profile.name || "AceTrack Player",
+        userEmail,
+        category: supportCategory,
+        message: supportText,
+        mascotName: mascot.name,
+        recentContext
+      });
+
+      setMySupportTickets((prev) => [item, ...prev.filter((p) => p.id !== item.id)]);
+      setSupportText("");
+      setShowSupport(false);
+      triggerHappyMood();
+
+      appendMessage({
+        id: `a-${safeRandomId()}`,
+        role: "assistant",
+        content: syncedToCloud
+          ? `Sent! Your ${supportCategory} message is in the AceTrack Admin Inbox. You can check back under "Support" anytime to see the admin's reply.`
+          : `Saved your ${supportCategory} note locally! Sign in with an account so your message syncs directly to the AceTrack Admin Inbox.`,
+        createdAt: new Date().toISOString(),
+        source: "on-device"
+      });
+      onNotify?.(syncedToCloud ? "Message sent to Admin Support" : "Support message saved locally");
+    } catch {
+      onNotify?.("Could not send support message");
+    } finally {
+      setSendingSupport(false);
+    }
   }
 
   return (
     <section className="screen content coach-chat-screen">
       <header className="coach-chat-header">
         <div className="coach-chat-title">
-          <span className="coach-chat-avatar" aria-hidden="true">
-            <Sparkles size={20} />
-          </span>
+          <button
+            type="button"
+            className="coach-mascot-header-trigger"
+            onClick={openMascotStudio}
+            aria-label={`Customize ${mascot.name} mascot`}
+            title="Customize your AI Coach mascot"
+          >
+            <CoachMascotAvatar mascot={mascot} mood={mascotMood} size={52} />
+          </button>
           <div>
-            <h1>AI Coach</h1>
+            <h1>{mascot.name}</h1>
             <p className="coach-telemetry-line">{telemetryLine}</p>
           </div>
         </div>
-        <button
-          type="button"
-          className="ghost-button coach-clear-btn"
-          onClick={clearChat}
-          aria-label="Clear chat"
-        >
-          <Trash2 size={15} />
-          <span>Clear</span>
-        </button>
+        <div className="coach-header-actions">
+          <button
+            type="button"
+            className={showStudio ? "ghost-button coach-action-btn is-active" : "ghost-button coach-action-btn"}
+            onClick={openMascotStudio}
+            aria-expanded={showStudio}
+          >
+            <Palette size={15} />
+            <span>Customize</span>
+          </button>
+          <button
+            type="button"
+            className={showSupport ? "ghost-button coach-action-btn is-active" : "ghost-button coach-action-btn"}
+            onClick={openSupportDrawer}
+            aria-expanded={showSupport}
+          >
+            <LifeBuoy size={15} />
+            <span>Support</span>
+          </button>
+          <button
+            type="button"
+            className="ghost-button coach-clear-btn"
+            onClick={clearChat}
+            aria-label="Clear chat"
+          >
+            <Trash2 size={15} />
+          </button>
+        </div>
       </header>
+
+      {/* Mascot Customization Studio */}
+      {showStudio && (
+        <section className="coach-studio-panel" aria-label="Customize AI Coach Mascot">
+          <div className="coach-studio-head">
+            <div>
+              <p className="eyebrow">Personal Mascot Studio</p>
+              <h2>Make your AI Coach uniquely yours</h2>
+              <p className="coach-studio-sub">Pick a look, name, and coaching style — you can change this anytime.</p>
+            </div>
+            <button type="button" className="text-button" onClick={() => setShowStudio(false)} aria-label="Close studio">
+              <X size={18} />
+            </button>
+          </div>
+
+          <div className="coach-studio-grid">
+            <div className="coach-studio-preview">
+              <CoachMascotAvatar mascot={mascotDraft} mood="happy" size={112} />
+              <strong>{mascotDraft.name || "Ace"}</strong>
+              <span>{getPersonalitySpec(mascotDraft.personality).label}</span>
+              <p className="coach-studio-quote">
+                &ldquo;{getPersonalitySpec(mascotDraft.personality).greetingPrefix}&rdquo;
+              </p>
+            </div>
+
+            <div className="coach-studio-controls">
+              <label className="coach-studio-field">
+                <span>Mascot Name</span>
+                <input
+                  type="text"
+                  maxLength={24}
+                  value={mascotDraft.name}
+                  onChange={(e) => setMascotDraft((cur) => ({ ...cur, name: e.target.value }))}
+                  placeholder="e.g. Ace, Rafa, Nova..."
+                />
+              </label>
+
+              <div className="coach-studio-field">
+                <span>Character</span>
+                <div className="coach-archetype-grid">
+                  {MASCOT_ARCHETYPES.map((arch) => {
+                    const selected = mascotDraft.archetype === arch.id;
+                    return (
+                      <button
+                        type="button"
+                        key={arch.id}
+                        className={selected ? "coach-archetype-card active" : "coach-archetype-card"}
+                        onClick={() =>
+                          setMascotDraft((cur) => {
+                            const isDefaultName = MASCOT_ARCHETYPES.some((a) => a.defaultName === cur.name);
+                            return {
+                              ...cur,
+                              archetype: arch.id,
+                              name: isDefaultName ? arch.defaultName : cur.name
+                            };
+                          })
+                        }
+                      >
+                        <CoachMascotAvatar
+                          mascot={{ ...mascotDraft, archetype: arch.id }}
+                          mood={selected ? "happy" : "idle"}
+                          size={40}
+                        />
+                        <strong>{arch.label}</strong>
+                        <small>{arch.tagline}</small>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="coach-studio-field">
+                <span>Color Theme</span>
+                <div className="coach-pill-row">
+                  {MASCOT_PALETTES.map((pal) => (
+                    <button
+                      type="button"
+                      key={pal.id}
+                      className={mascotDraft.palette === pal.id ? "coach-chip active" : "coach-chip"}
+                      onClick={() => setMascotDraft((cur) => ({ ...cur, palette: pal.id }))}
+                    >
+                      <span
+                        className="coach-color-dot"
+                        style={{ backgroundColor: pal.primary, borderColor: pal.secondary }}
+                      />
+                      {pal.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="coach-studio-field">
+                <span>Accessory</span>
+                <div className="coach-pill-row">
+                  {MASCOT_ACCESSORIES.map((acc) => (
+                    <button
+                      type="button"
+                      key={acc.id}
+                      className={mascotDraft.accessory === acc.id ? "coach-chip active" : "coach-chip"}
+                      onClick={() => setMascotDraft((cur) => ({ ...cur, accessory: acc.id }))}
+                    >
+                      {acc.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="coach-studio-field">
+                <span>Coaching Personality</span>
+                <div className="coach-pill-row">
+                  {MASCOT_PERSONALITIES.map((p) => (
+                    <button
+                      type="button"
+                      key={p.id}
+                      className={mascotDraft.personality === p.id ? "coach-chip active" : "coach-chip"}
+                      onClick={() => setMascotDraft((cur) => ({ ...cur, personality: p.id }))}
+                      title={p.description}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="coach-studio-footer">
+                <button type="button" className="ghost-button" onClick={() => setShowStudio(false)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="hero-action compact"
+                  disabled={savingMascot}
+                  onClick={() => void handleSaveMascot()}
+                >
+                  <Check size={16} /> {savingMascot ? "Saving..." : "Save My Mascot"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Direct Admin Support Drawer */}
+      {showSupport && (
+        <section className="coach-support-panel" aria-label="Message Admin Support">
+          <div className="coach-studio-head">
+            <div>
+              <p className="eyebrow">Direct to AceTrack Admin</p>
+              <h2>Message Admin Support</h2>
+            </div>
+            <button type="button" className="text-button" onClick={() => setShowSupport(false)} aria-label="Close support">
+              <X size={18} />
+            </button>
+          </div>
+
+          <form className="coach-support-form" onSubmit={handleSendSupportMessage}>
+            <div className="coach-pill-row">
+              {SUPPORT_CATEGORIES.map((cat) => (
+                <button
+                  type="button"
+                  key={cat.id}
+                  className={supportCategory === cat.id ? "coach-chip active" : "coach-chip"}
+                  onClick={() => setSupportCategory(cat.id)}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+
+            <textarea
+              rows={3}
+              maxLength={2000}
+              value={supportText}
+              onChange={(e) => setSupportText(e.target.value)}
+              placeholder="Need help, spotted a bug, or have a feature idea? Write directly to the AceTrack admin..."
+              aria-label="Support message to admin"
+            />
+
+            <label className="coach-support-checkbox">
+              <input
+                type="checkbox"
+                checked={includeChatContext}
+                onChange={(e) => setIncludeChatContext(e.target.checked)}
+              />
+              <span>Attach recent chat messages for context</span>
+            </label>
+
+            <div className="coach-studio-footer">
+              <button type="button" className="ghost-button" onClick={() => setShowSupport(false)}>
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="hero-action compact"
+                disabled={!supportText.trim() || sendingSupport}
+              >
+                <Send size={15} /> {sendingSupport ? "Sending..." : "Send to Admin"}
+              </button>
+            </div>
+          </form>
+
+          {mySupportTickets.length > 0 && (
+            <div className="coach-support-history">
+              <h3>Your Recent Support Messages</h3>
+              <div className="coach-support-list">
+                {mySupportTickets.slice(0, 5).map((ticket) => (
+                  <article key={ticket.id} className="coach-support-ticket">
+                    <div className="coach-support-ticket-meta">
+                      <span className={`support-status-pill is-${ticket.status}`}>{ticket.status}</span>
+                      <span className="support-cat-tag">{ticket.category}</span>
+                      <small>{new Date(ticket.createdAt).toLocaleDateString()}</small>
+                    </div>
+                    <p>{ticket.message}</p>
+                    {ticket.adminReply && (
+                      <div className="coach-support-reply">
+                        <strong>Admin Reply:</strong>
+                        <p>{ticket.adminReply}</p>
+                      </div>
+                    )}
+                  </article>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       <div className="coach-chat-layout">
         <div className="coach-sidebar-stack">
           <aside className="coach-builder-card">
-          <button
-            type="button"
-            className="coach-builder-toggle"
-            aria-expanded={showBuilder}
-            onClick={() => setShowBuilder((prev) => !prev)}
-          >
-            <span className="coach-builder-label">
-              <SlidersHorizontal size={16} />
-              <strong>Build Gameplan</strong>
-            </span>
-            {showBuilder ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
-          </button>
+            <button
+              type="button"
+              className="coach-builder-toggle"
+              aria-expanded={showBuilder}
+              onClick={() => setShowBuilder((prev) => !prev)}
+            >
+              <span className="coach-builder-label">
+                <SlidersHorizontal size={16} />
+                <strong>Build Gameplan</strong>
+              </span>
+              {showBuilder ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+            </button>
 
-          {showBuilder && (
-            <div className="coach-builder-body">
-              <div className="coach-field-group">
-                <span className="coach-field-label">Court Surface</span>
-                <div className="coach-pill-row">
-                  {SURFACES.map((s) => (
-                    <button
-                      type="button"
-                      key={s}
-                      className={surface === s ? "coach-chip active" : "coach-chip"}
-                      onClick={() => setSurface(s)}
-                    >
-                      {s}
-                    </button>
-                  ))}
+            {showBuilder && (
+              <div className="coach-builder-body">
+                <div className="coach-field-group">
+                  <span className="coach-field-label">Court Surface</span>
+                  <div className="coach-pill-row">
+                    {SURFACES.map((s) => (
+                      <button
+                        type="button"
+                        key={s}
+                        className={surface === s ? "coach-chip active" : "coach-chip"}
+                        onClick={() => setSurface(s)}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
 
-              <div className="coach-field-group">
-                <span className="coach-field-label">Opponent Style</span>
-                <div className="coach-pill-row">
-                  {OPPONENT_STYLES.map((style) => (
-                    <button
-                      type="button"
-                      key={style}
-                      className={opponentStyle === style ? "coach-chip active" : "coach-chip"}
-                      onClick={() => setOpponentStyle(style)}
-                    >
-                      {style}
-                    </button>
-                  ))}
+                <div className="coach-field-group">
+                  <span className="coach-field-label">Opponent Style</span>
+                  <div className="coach-pill-row">
+                    {OPPONENT_STYLES.map((style) => (
+                      <button
+                        type="button"
+                        key={style}
+                        className={opponentStyle === style ? "coach-chip active" : "coach-chip"}
+                        onClick={() => setOpponentStyle(style)}
+                      >
+                        {style}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
 
-              <button
-                type="button"
-                className="hero-action compact coach-generate-btn"
-                onClick={handleBuildGameplan}
-              >
-                <Sparkles size={16} /> Generate Gameplan
-              </button>
-            </div>
-          )}
+                <button
+                  type="button"
+                  className="hero-action compact coach-generate-btn"
+                  onClick={handleBuildGameplan}
+                >
+                  <Sparkles size={16} /> Generate Gameplan
+                </button>
+              </div>
+            )}
           </aside>
 
           <CoachingTipsCard />
@@ -274,7 +733,14 @@ export function AiCompanionChat({
                 type="button"
                 key={prompt}
                 className="coach-starter-chip"
-                onClick={() => void submitPrompt(prompt)}
+                onClick={() => {
+                  if (prompt === "Contact Admin Support") {
+                    setShowStudio(false);
+                    setShowSupport(true);
+                  } else {
+                    void submitPrompt(prompt);
+                  }
+                }}
                 disabled={isThinking}
               >
                 {prompt}
@@ -289,9 +755,12 @@ export function AiCompanionChat({
                 className={msg.role === "user" ? "chat-bubble is-user" : "chat-bubble is-assistant"}
               >
                 {msg.role === "assistant" && (
-                  <span className="chat-source-badge">
-                    {msg.source === "live-llm" ? "AI Companion · Live" : "AI Coach · On-device"}
-                  </span>
+                  <div className="chat-assistant-head">
+                    <CoachMascotAvatar mascot={mascot} mood="idle" size={26} />
+                    <span className="chat-source-badge">
+                      {mascot.name} · {msg.source === "live-llm" ? "Live AI" : "Coach"}
+                    </span>
+                  </div>
                 )}
                 <p>{msg.content}</p>
                 {msg.bullets && msg.bullets.length > 0 && (
@@ -308,7 +777,7 @@ export function AiCompanionChat({
                         type="button"
                         key={action.type}
                         className="chat-action-pill"
-                        onClick={() => onRunAction(action.type)}
+                        onClick={() => handleActionClick(action.type)}
                       >
                         {action.label}
                       </button>
@@ -319,7 +788,8 @@ export function AiCompanionChat({
             ))}
 
             {isThinking && (
-              <div className="chat-bubble is-assistant is-typing" aria-label="Coach is thinking">
+              <div className="chat-bubble is-assistant is-typing" aria-label={`${mascot.name} is thinking`}>
+                <CoachMascotAvatar mascot={mascot} mood="thinking" size={26} />
                 <span className="typing-dot" />
                 <span className="typing-dot" />
                 <span className="typing-dot" />
@@ -333,8 +803,8 @@ export function AiCompanionChat({
               type="text"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              placeholder="Ask about your matches, live score, drills, or AI Camera…"
-              aria-label="Message AI Coach"
+              placeholder={`Ask ${mascot.name} anything about tennis, stats, or support…`}
+              aria-label={`Message ${mascot.name}`}
             />
             <button
               type="submit"

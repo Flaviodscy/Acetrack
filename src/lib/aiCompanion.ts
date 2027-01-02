@@ -1,4 +1,5 @@
 import { getCoachInsights } from "./coachInsights";
+import { getPersonalitySpec, resolveActiveMascot } from "./coachMascot";
 import type { LiveStats } from "./liveStats";
 import { getPointDisplay, type MatchState } from "./tennisScoring";
 import type { MatchRecord, UserProfile } from "../types/domain";
@@ -17,7 +18,8 @@ export type CompanionActionType =
   | "open-ai-camera"
   | "open-clips"
   | "open-social"
-  | "open-profile";
+  | "open-profile"
+  | "open-support";
 
 export type CompanionAction = {
   label: string;
@@ -419,7 +421,18 @@ export function generateCompanionReply(
     };
   }
 
+  // 7b. Human Support / Admin / Bug report / Feature request (EN + PT)
+  if (/\b(support|suporte|admin|bug|erro|broken|quebrou|contact|contato|human|humano|flavio|ajuda|feedback|feature|sugest)\b/.test(q)) {
+    const mascot = resolveActiveMascot(ctx.profile.coachMascot);
+    return {
+      content: `I'm ${mascot.name}, and I can send your message straight to the AceTrack Admin Support team! Tap below to report a bug, share an idea, or ask the admin directly.`,
+      source: "on-device",
+      actions: [{ label: "Message Admin Support", type: "open-support" }]
+    };
+  }
+
   // 8. General fallback
+  const mascot = resolveActiveMascot(ctx.profile.coachMascot);
   const report = getCoachInsights(ctx.matchRecords, ctx.ownerUserId);
   const statusLine = ctx.isMatchLive
     ? "Your live match is active — ask me for a live adjustment anytime."
@@ -428,24 +441,26 @@ export function generateCompanionReply(
       : "No saved matches yet — start a match or ask for a surface gameplan.";
 
   return {
-    content: `I'm your AceTrack AI Coach. ${statusLine} Try asking me to:`,
+    content: `I'm ${mascot.name}, your AceTrack AI Coach. ${statusLine} Try asking me to:`,
     bullets: [
       "Analyze my saved matches and weaknesses",
       "Build a clay, hard, or grass court gameplan",
       "Give me a serve, warm-up, or mental reset drill",
-      "Explain how to calibrate AI Camera and call lines"
+      "Send a direct message to Admin Support"
     ],
     source: "on-device",
     actions: [
       { label: "Start Match", type: "start-match" },
-      { label: "Open AI Camera", type: "open-ai-camera" }
+      { label: "Message Admin Support", type: "open-support" }
     ]
   };
 }
 
 export function createWelcomeMessage(ctx: CompanionContext): CompanionMessage {
+  const mascot = resolveActiveMascot(ctx.profile.coachMascot);
+  const personality = getPersonalitySpec(mascot.personality);
   const report = getCoachInsights(ctx.matchRecords, ctx.ownerUserId);
-  let content = `Hey ${ctx.profile.name}! I'm your AceTrack AI Coach.`;
+  let content = `Hey ${ctx.profile.name}! I'm ${mascot.name}, your AceTrack mascot coach. ${personality.greetingPrefix}`;
   const actions: CompanionAction[] = [];
 
   if (ctx.isMatchLive && ctx.liveMatch) {
@@ -453,13 +468,13 @@ export function createWelcomeMessage(ctx: CompanionContext): CompanionMessage {
     content += ` Your live match (${ctx.liveMatch.players[0]} vs ${ctx.liveMatch.players[1]}) is at ${ctx.liveMatch.currentSet.games[0]}–${ctx.liveMatch.currentSet.games[1]} (${p0}–${p1}). Ask for live adjustments or open AI Camera.`;
     actions.push({ label: "Open AI Camera", type: "open-ai-camera" });
   } else if (report.sampleSize > 0) {
-    content += ` I'm tracking ${report.sampleSize} saved match${report.sampleSize === 1 ? "" : "es"}. ${report.headline} Ask me for a breakdown, a drill, or a custom gameplan.`;
+    content += ` I'm tracking ${report.sampleSize} saved match${report.sampleSize === 1 ? "" : "es"}. ${report.headline}`;
     actions.push({ label: "Start Match", type: "start-match" });
-    actions.push({ label: "Open AI Camera", type: "open-ai-camera" });
+    actions.push({ label: "Message Admin Support", type: "open-support" });
   } else {
-    content += ` You have 0 saved matches yet, so I'm ready to help you start clean: launch a match, test the 4-point AI Camera, or build a tactical gameplan below.`;
+    content += ` Start a match, ask me any tennis question, or tap Customize to make me truly yours!`;
     actions.push({ label: "Start Match", type: "start-match" });
-    actions.push({ label: "Open AI Camera", type: "open-ai-camera" });
+    actions.push({ label: "Message Admin Support", type: "open-support" });
   }
 
   return {

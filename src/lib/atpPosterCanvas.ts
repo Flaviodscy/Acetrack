@@ -521,12 +521,16 @@ export async function renderAtpMatchPosterPng(
     const leftLeads = !Number.isNaN(leftVal) && !Number.isNaN(rightVal) && leftVal > rightVal;
     const rightLeads = !Number.isNaN(leftVal) && !Number.isNaN(rightVal) && rightVal > leftVal;
 
-    ctx.font = `900 ${isStory ? 54 : 46}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+    const longestValue = Math.max(row.left.length, row.right.length);
+    const baseNumSize = isStory ? 54 : 46;
+    const numSize = longestValue >= 4 ? Math.round(baseNumSize * 0.72) : longestValue === 3 ? Math.round(baseNumSize * 0.86) : baseNumSize;
+    const numMaxWidth = tableW * 0.15;
+    ctx.font = `900 ${numSize}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
     ctx.fillStyle = row.highlight ? accent : leftLeads ? "#ffffff" : "rgba(255, 255, 255, 0.78)";
-    ctx.fillText(row.left, leftNumX, midY + 2);
+    ctx.fillText(row.left, leftNumX, midY + 2, numMaxWidth);
 
     ctx.fillStyle = row.highlight ? accent : rightLeads ? "#ffffff" : "rgba(255, 255, 255, 0.78)";
-    ctx.fillText(row.right, rightNumX, midY + 2);
+    ctx.fillText(row.right, rightNumX, midY + 2, numMaxWidth);
   });
   ctx.restore();
 
@@ -582,7 +586,10 @@ export async function renderAtpMatchPosterPng(
   const dateLabel = record.createdAt
     ? new Date(record.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
     : "";
-  const footerMeta = [profile.location || "AceTrack Court", dateLabel, record.durationLabel]
+  const rawLocation = (profile.location || "").trim();
+  const locationLabel =
+    rawLocation && !/add your club or city/i.test(rawLocation) ? rawLocation : "AceTrack Court";
+  const footerMeta = [locationLabel, dateLabel, record.durationLabel]
     .filter(Boolean)
     .join("  ·  ");
   ctx.fillText(footerMeta.toUpperCase(), 48, footerY);

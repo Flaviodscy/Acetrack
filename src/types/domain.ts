@@ -31,6 +31,39 @@ export type PlayerProfile = {
   xpText?: string;
 };
 
+export type MascotArchetype = "ace-ball" | "smash-fox" | "volley-bot" | "clay-owl" | "spark-cat";
+export type MascotPalette = "lime" | "clay" | "ocean" | "gold" | "berry";
+export type MascotAccessory = "headband" | "visor" | "shades" | "crown" | "whistle" | "none";
+export type MascotPersonality = "mentor" | "tactician" | "hype" | "zen" | "banter";
+
+export type CoachMascotConfig = {
+  name: string;
+  archetype: MascotArchetype;
+  palette: MascotPalette;
+  accessory: MascotAccessory;
+  personality: MascotPersonality;
+  customized?: boolean;
+};
+
+export type SupportMessageCategory = "support" | "bug" | "feature" | "question";
+export type SupportMessageStatus = "open" | "replied" | "resolved";
+
+export type SupportMessage = {
+  id: string;
+  userId: string;
+  userName: string;
+  userEmail?: string;
+  category: SupportMessageCategory;
+  message: string;
+  mascotName?: string;
+  recentContext?: string;
+  status: SupportMessageStatus;
+  adminReply?: string;
+  createdAt: string;
+  updatedAt: string;
+  repliedAt?: string;
+};
+
 export type UserProfile = {
   name: string;
   shortName: string;
@@ -82,6 +115,7 @@ export type UserProfile = {
   plan?: PlanTier;
   subscriptionStatus?: SubscriptionStatus;
   featureOverrides?: Partial<Record<FeatureKey, boolean>>;
+  coachMascot?: CoachMascotConfig;
 };
 
 export type AdminUserProfile = UserProfile & {

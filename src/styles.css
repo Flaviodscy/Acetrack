@@ -25580,6 +25580,15 @@ a,
   animation: mascotPop 0.55s ease-out;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .coach-mascot-avatar,
+  .coach-mascot-avatar.is-idle,
+  .coach-mascot-avatar.is-thinking,
+  .coach-mascot-avatar.is-happy {
+    animation: none !important;
+  }
+}
+
 .coach-mascot-header-trigger {
   background: transparent;
   border: none;
@@ -26612,3 +26621,4 @@ a,
     width: auto !important;
   }
 }
+

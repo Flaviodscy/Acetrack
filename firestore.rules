@@ -25,6 +25,7 @@ rules_version = '2';
 //   - accountType: "managed" | "registered" (optional)
 //   - plan, subscriptionStatus: string (optional; admin-only entitlement fields)
 //   - featureOverrides: map (optional; admin-only per-user feature overrides)
+//   - coachMascot: map (optional; customized AI Coach mascot configuration)
 //   - level, xp: number
 //   - homeArea, engagement, skillVotes, equipment: map
 //   - skills: list
@@ -169,6 +170,21 @@ rules_version = '2';
 //   - createdByName: string (optional, 1..100 chars)
 //   - createdAt: string (optional, 1..64 chars, immutable)
 //   - updatedAt: string (optional, 1..64 chars)
+//
+// Collection: supportMessages/{messageId}
+//   - id: string (optional, 1..128 chars)
+//   - userId: string (required, matches auth UID on create, immutable)
+//   - userName: string (required, 1..80 chars)
+//   - userEmail: string (optional, <= 160 chars)
+//   - category: "support" | "bug" | "feature" | "question" (required)
+//   - message: string (required, 1..2000 chars, immutable)
+//   - mascotName: string (optional, <= 40 chars)
+//   - recentContext: string (optional, <= 1500 chars)
+//   - status: "open" | "replied" | "resolved" (required; "open" on user create)
+//   - adminReply: string (optional, <= 2000 chars; admin-only)
+//   - repliedAt: string (optional, <= 64 chars; admin-only)
+//   - createdAt: string (required, 1..64 chars, immutable)
+//   - updatedAt: string (optional, <= 64 chars)
 //
 // ===============================================================
 
@@ -643,7 +659,12 @@ service cloud.firestore {
         && isOptionalNullableString(data, "location", 0, 200)
         && isOptionalNullableString(data, "rating", 0, 80)
         && isOptionalNullableString(data, "avatarUrl", 0, 450000)
-        && isOptionalNullableString(data, "photoDataUrl", 0, 450000);
+        && isOptionalNullableString(data, "photoDataUrl", 0, 450000)
+        && (!("coachMascot" in data)
+          || data.coachMascot == null
+          || (data.coachMascot is map
+            && data.coachMascot.keys().size() <= 10
+            && isOptionalNullableString(data.coachMascot, "name", 0, 60)));
     }
 
     function isValidPublicLocation(data) {
@@ -725,6 +746,51 @@ service cloud.firestore {
         && isBoundedString(data.token, 1, 128)
         && data.get("expiresAtTs", null) is timestamp
         && data.expiresAtTs <= request.time + duration.value(3, 'h');
+    }
+
+    function isValidSupportMessageCreate(data) {
+      return data.keys().size() <= 12
+        && data.keys().hasAll(["userId", "userName", "category", "message", "status", "createdAt"])
+        && data.keys().hasOnly([
+          "id", "userId", "userName", "userEmail", "category",
+          "message", "mascotName", "recentContext", "status",
+          "createdAt", "updatedAt"
+        ])
+        && data.userId == request.auth.uid
+        && isOptionalNullableString(data, "id", 1, 128)
+        && isBoundedString(data.userName, 1, 80)
+        && isOptionalNullableString(data, "userEmail", 0, 160)
+        && data.category in ["support", "bug", "feature", "question"]
+        && isBoundedString(data.message, 1, 2000)
+        && isOptionalNullableString(data, "mascotName", 0, 40)
+        && isOptionalNullableString(data, "recentContext", 0, 1500)
+        && data.status == "open"
+        && isBoundedString(data.createdAt, 1, 64)
+        && (!("updatedAt" in data) || isBoundedString(data.updatedAt, 1, 64));
+    }
+
+    function isValidSupportMessageAdminUpdate(data) {
+      return data.keys().size() <= 15
+        && data.keys().hasAll(["userId", "userName", "category", "message", "status", "createdAt"])
+        && data.keys().hasOnly([
+          "id", "userId", "userName", "userEmail", "category",
+          "message", "mascotName", "recentContext", "status",
+          "adminReply", "repliedAt", "createdAt", "updatedAt"
+        ])
+        && isOptionalNullableString(data, "id", 1, 128)
+        && isBoundedString(data.userId, 1, 128)
+        && isBoundedString(data.userName, 1, 80)
+        && isOptionalNullableString(data, "userEmail", 0, 160)
+        && data.category in ["support", "bug", "feature", "question"]
+        && isBoundedString(data.message, 1, 2000)
+        && isOptionalNullableString(data, "mascotName", 0, 40)
+        && isOptionalNullableString(data, "recentContext", 0, 1500)
+        && data.status in ["open", "replied", "resolved"]
+        && isOptionalNullableString(data, "adminReply", 0, 2000)
+        && isOptionalNullableString(data, "repliedAt", 0, 64)
+        && isBoundedString(data.createdAt, 1, 64)
+        && isOptionalNullableString(data, "updatedAt", 0, 64)
+        && areImmutableFieldsUnchanged(["userId", "message", "createdAt"]);
     }
 
     // ===============================================================
@@ -1069,6 +1135,21 @@ service cloud.firestore {
             && isValidFlexLadderMemberUpdate(resource.data.members, request.resource.data.members))
         );
       allow delete: if isOwner(resource.data.createdBy) || isAdmin();
+    }
+
+    // ===============================================================
+    // Direct Support Messages (AI Coach -> Admin Inbox)
+    // ===============================================================
+
+    match /supportMessages/{messageId} {
+      allow get: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow list: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create: if isAuthenticated()
+        && request.resource.data.userId == request.auth.uid
+        && isValidSupportMessageCreate(request.resource.data);
+      allow update: if isAdmin()
+        && isValidSupportMessageAdminUpdate(request.resource.data);
+      allow delete: if isAdmin();
     }
 
     // ===============================================================
