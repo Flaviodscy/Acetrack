@@ -70,7 +70,7 @@ import {
   type DiscoveredCourt,
   type LocationContext
 } from "./lib/discoverApi";
-import { computeStringHealth, NTRP_LEVELS, PLAY_STYLES } from "./lib/careerAnalytics";
+import { computeCareerAnalytics, computeStringHealth, NTRP_LEVELS, PLAY_STYLES } from "./lib/careerAnalytics";
 import {
   COURT_CONDITION_OPTIONS,
   createOpenMatch,
@@ -88,6 +88,7 @@ import { CareerAnalyticsPanel } from "./components/CareerAnalyticsPanel";
 import { OpenMatchesBoard, type OpenMatchPrefill } from "./components/OpenMatchesBoard";
 import { FlexLadderSection } from "./components/FlexLadderSection";
 import { ProUpgradeCard } from "./components/ProUpgradeCard";
+import { ProCompareView } from "./components/ProCompareView";
 import {
   convertCardDataUrlToPng,
   renderAtpMatchPosterPng,
@@ -2509,6 +2510,7 @@ export default function App() {
             incomingChallenges={incomingChallenges}
             matchRecords={matchRecords}
             matchRecordsStatus={matchRecordsStatus}
+            ownerUserId={appUser?.id}
             profile={displayProfile}
             onAction={showMessage}
             onAcceptChallenge={acceptIncomingAction}
@@ -2637,6 +2639,7 @@ export default function App() {
             initialTab={highlightsInitialTab}
             matchRecords={matchRecords}
             matchRecordsStatus={matchRecordsStatus}
+            ownerUserId={appUser?.id}
             profile={displayProfile}
             onAction={showMessage}
             onAwardXp={awardProfileXp}
@@ -2802,6 +2805,7 @@ function HomeScreen({
   incomingChallenges,
   matchRecords,
   matchRecordsStatus,
+  ownerUserId,
   profile,
   onAction,
   onAcceptChallenge,
@@ -2821,6 +2825,7 @@ function HomeScreen({
   incomingChallenges: SocialAction[];
   matchRecords: MatchRecord[];
   matchRecordsStatus: string;
+  ownerUserId?: string;
   profile: UserProfile;
   onAction: (message: string) => void;
   onAcceptChallenge: (action: SocialAction) => void | Promise<void>;
@@ -3937,6 +3942,7 @@ function HighlightsScreen({
   initialTab = "cards",
   matchRecords,
   matchRecordsStatus,
+  ownerUserId,
   profile,
   onAction,
   onAwardXp,
@@ -3956,6 +3962,7 @@ function HighlightsScreen({
   initialTab?: "cards" | "career" | "clips";
   matchRecords: MatchRecord[];
   matchRecordsStatus: string;
+  ownerUserId?: string;
   profile: UserProfile;
   onAction: (message: string) => void;
   onAwardXp: (id: string, reward: EngagementReward) => Promise<boolean>;
@@ -4239,6 +4246,8 @@ function HighlightsScreen({
         {displayMode === "career" && (
           <CareerAnalyticsPanel
             matchRecords={matchRecords}
+            ownerUserId={ownerUserId}
+            yourName={profile.name}
             onStartRematch={onStartRematch}
           />
         )}
@@ -5965,6 +5974,7 @@ function ProfileScreen({
   onSaveProfile: (profile: UserProfile) => Promise<void> | void;
 }) {
   const [isEditing, setIsEditing] = useState(false);
+  const [showProCompare, setShowProCompare] = useState(false);
   const [draft, setDraft] = useState<UserProfile>(profile);
   const [isSaving, setIsSaving] = useState(false);
   const [isLocatingHome, setIsLocatingHome] = useState(false);
@@ -6093,6 +6103,31 @@ function ProfileScreen({
         </div>
         <button className="account-button" onClick={() => setIsEditing((editing) => !editing)}>{isEditing ? "Close" : "Edit"}</button>
       </div>
+
+      <article className="pro-compare-entry-card">
+        <div>
+          <p className="eyebrow"><Trophy size={13} /> ATP &amp; WTA Benchmark</p>
+          <h2>Compare with a Pro</h2>
+          <p>See how your match averages stack up against ATP &amp; WTA pros.</p>
+        </div>
+        <button
+          type="button"
+          className="hero-action compact"
+          onClick={() => setShowProCompare((open) => !open)}
+        >
+          <Trophy size={16} /> {showProCompare ? "Close" : "Compare"}
+        </button>
+      </article>
+
+      {showProCompare && (
+        <ProCompareView
+          matchRecords={matchRecords}
+          ownerUserId={userId}
+          userName={profile.name}
+          onClose={() => setShowProCompare(false)}
+          onStartMatch={() => onNavigate("live")}
+        />
+      )}
 
       <article className="home-area-card">
         <div>
@@ -6276,6 +6311,48 @@ function ProfileScreen({
           <div className="xp-track"><span style={{ width: `${profile.xp}%` }} /></div>
         </div>
       </div>
+
+      {(() => {
+        const career = computeCareerAnalytics(matchRecords, userId);
+        return (
+          <article className="profile-record-card" aria-label="Overall career record">
+            <div className="career-record-head">
+              <div>
+                <p className="eyebrow">Overall Record</p>
+                <h2>Match, Set &amp; Game Totals</h2>
+              </div>
+              <span className="career-record-winrate">
+                {career.totalMatches > 0 ? `${career.winRate}% Win` : "0 matches"}
+              </span>
+            </div>
+            <div className="career-record-grid">
+              <div className="career-record-cell">
+                <span>Matches W–L</span>
+                <strong>{career.wins}–{career.losses}</strong>
+                <small>{career.totalMatches} played{career.draws ? ` · ${career.draws}D` : ""}</small>
+              </div>
+              <div className="career-record-cell">
+                <span>Sets W–L</span>
+                <strong>{career.setsWon}–{career.setsLost}</strong>
+                <small>
+                  {career.setsWon + career.setsLost > 0
+                    ? `${Math.round((career.setsWon / (career.setsWon + career.setsLost)) * 100)}% won`
+                    : "No sets yet"}
+                </small>
+              </div>
+              <div className="career-record-cell">
+                <span>Games W–L</span>
+                <strong>{career.gamesWon}–{career.gamesLost}</strong>
+                <small>
+                  {career.gamesWon + career.gamesLost > 0
+                    ? `${Math.round((career.gamesWon / (career.gamesWon + career.gamesLost)) * 100)}% won`
+                    : "No games yet"}
+                </small>
+              </div>
+            </div>
+          </article>
+        );
+      })()}
 
       <article className="flat-section rewards-section">
         <div className="section-row">
@@ -6969,16 +7046,19 @@ function AccountScreen({
               </button>
 
               {isEntry && (
-                <div className="account-secondary-row">
-                  <button type="button" className="ghost-button" disabled={Boolean(authAction)} onClick={runGuest}>
-                    {authAction === "guest" ? "Starting..." : "Continue as guest"}
-                  </button>
-                  {onOpenPairRemote && (
-                    <button type="button" className="ghost-button tripod-entry-btn" onClick={onOpenPairRemote}>
-                      <Smartphone size={17} /> Pair Tripod
+                <>
+                  <div className="account-secondary-row">
+                    <button type="button" className="ghost-button" disabled={Boolean(authAction)} onClick={runGuest}>
+                      {authAction === "guest" ? "Starting..." : "Continue as guest"}
                     </button>
-                  )}
-                </div>
+                    {onOpenPairRemote && (
+                      <button type="button" className="ghost-button tripod-entry-btn" onClick={onOpenPairRemote}>
+                        <Smartphone size={17} /> Pair Tripod
+                      </button>
+                    )}
+                  </div>
+                  <p className="entry-guest-note">No account needed to try — tap Continue as guest to start scoring right away.</p>
+                </>
               )}
 
               {!isEntry && isGuest && (

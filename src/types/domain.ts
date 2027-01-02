@@ -31,7 +31,7 @@ export type PlayerProfile = {
   xpText?: string;
 };
 
-export type MascotArchetype = "ace-ball" | "smash-fox" | "volley-bot" | "clay-owl" | "spark-cat";
+export type MascotArchetype = "ace-ball" | "smash-racket" | "champ-trophy" | "ball-machine" | "ball-can";
 export type MascotPalette = "lime" | "clay" | "ocean" | "gold" | "berry";
 export type MascotAccessory = "headband" | "visor" | "shades" | "crown" | "whistle" | "none";
 export type MascotPersonality = "mentor" | "tactician" | "hype" | "zen" | "banter";

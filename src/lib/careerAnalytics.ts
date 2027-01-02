@@ -1,4 +1,9 @@
 import type { MatchRecord, UserProfile } from "../types/domain";
+import { getLiveStats } from "./liveStats";
+
+export const MIN_MATCHES_FOR_FORECAST = 3;
+export const FORECAST_MATCH_WEIGHT = 0.75;
+export const FORECAST_GAMES_WEIGHT = 0.25;
 
 export const NTRP_LEVELS = [
   { value: "2.5", label: "2.5 · Beginner", summary: "Learning consistent rallies & serve placement" },
@@ -26,8 +31,70 @@ export type HeadToHeadEntry = {
   winRate: number;
   setsWon: number;
   setsLost: number;
+  gamesWon: number;
+  gamesLost: number;
   lastPlayedAt: string;
   lastScore: string;
+};
+
+export type MatchupForecast = {
+  opponentName: string;
+  matchesPlayed: number;
+  decidedMatches: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  setsWon: number;
+  setsLost: number;
+  gamesWon: number;
+  gamesLost: number;
+  hasSufficientData: boolean;
+  minMatchesRequired: number;
+  matchWeight: number;
+  gamesWeight: number;
+  yourMatchWinPct: number | null;
+  yourGamesWinPct: number | null;
+  yourWinProbability: number | null;
+  opponentWinProbability: number | null;
+};
+
+export type MatchTrendPoint = {
+  matchId: string;
+  dateIso: string;
+  shortDate: string;
+  opponentName: string;
+  finalScore: string;
+  outcome: "W" | "L" | "D";
+  pointsWonPct: number | null;
+  gamesWonPct: number | null;
+  firstServePct: number | null;
+};
+
+export type ComparisonMetricKey =
+  | "aces"
+  | "doubleFaults"
+  | "winners"
+  | "unforcedErrors"
+  | "firstServePct";
+
+export type ComparisonMetricRow = {
+  key: ComparisonMetricKey;
+  label: string;
+  youValue: number | null;
+  opponentValue: number | null;
+  youDisplay: string;
+  opponentDisplay: string;
+  unit: "count" | "percent";
+  lowerIsBetter?: boolean;
+};
+
+export type PlayerComparisonSummary = {
+  scopeLabel: string;
+  youLabel: string;
+  opponentLabel: string;
+  matchCount: number;
+  hasAnyData: boolean;
+  metrics: ComparisonMetricRow[];
 };
 
 export type CareerAnalytics = {
@@ -148,7 +215,59 @@ export function computeStringHealth(
   };
 }
 
-export function computeCareerAnalytics(matchRecords: MatchRecord[]): CareerAnalytics {
+function resolveSides(record: MatchRecord, ownerUserId?: string): { mySide: 0 | 1; oppSide: 0 | 1 } {
+  if (ownerUserId && record.sideUserIds) {
+    if (record.sideUserIds[1] === ownerUserId && record.sideUserIds[0] !== ownerUserId) {
+      return { mySide: 1, oppSide: 0 };
+    }
+  }
+  return { mySide: 0, oppSide: 1 };
+}
+
+function extractMatchOutcome(record: MatchRecord, mySide: 0 | 1, oppSide: 0 | 1) {
+  const myName = record.players[mySide]?.trim() || "You";
+  const oppName = record.players[oppSide]?.trim() || "Opponent";
+  const winnerName = record.winner?.trim();
+  const sets = record.sets && record.sets.length > 0 ? record.sets : record.scoringState?.sets ?? [];
+
+  let recSetsWon = 0;
+  let recSetsLost = 0;
+  let recGamesWon = 0;
+  let recGamesLost = 0;
+
+  for (const set of sets) {
+    const myGames = set.games?.[mySide] ?? 0;
+    const oppGames = set.games?.[oppSide] ?? 0;
+    recGamesWon += myGames;
+    recGamesLost += oppGames;
+    if (set.winner === mySide) recSetsWon += 1;
+    else if (set.winner === oppSide) recSetsLost += 1;
+    else if (myGames > oppGames) recSetsWon += 1;
+    else if (oppGames > myGames) recSetsLost += 1;
+  }
+
+  let outcome: "W" | "L" | "D" = "D";
+  if (winnerName && winnerName.toLowerCase() === myName.toLowerCase()) {
+    outcome = "W";
+  } else if (winnerName && winnerName.toLowerCase() === oppName.toLowerCase()) {
+    outcome = "L";
+  } else if (recSetsWon > recSetsLost || (recSetsWon === recSetsLost && recGamesWon > recGamesLost)) {
+    outcome = "W";
+  } else if (recSetsLost > recSetsWon || (recSetsWon === recSetsLost && recGamesLost > recGamesWon)) {
+    outcome = "L";
+  }
+
+  return { myName, oppName, recSetsWon, recSetsLost, recGamesWon, recGamesLost, outcome };
+}
+
+function formatShortDate(iso: string): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return "—";
+  const d = new Date(ts);
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+export function computeCareerAnalytics(matchRecords: MatchRecord[], ownerUserId?: string): CareerAnalytics {
   const sorted = [...matchRecords].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
   let wins = 0;
@@ -172,43 +291,18 @@ export function computeCareerAnalytics(matchRecords: MatchRecord[]): CareerAnaly
   const h2hMap = new Map<string, HeadToHeadEntry>();
 
   for (const record of sorted) {
-    const p0 = record.players[0]?.trim() || "Player";
-    const p1 = record.players[1]?.trim() || "Opponent";
-    const winnerName = record.winner?.trim();
-
-    let recSetsWon = 0;
-    let recSetsLost = 0;
-    let recGamesWon = 0;
-    let recGamesLost = 0;
-
-    for (const set of record.sets) {
-      recGamesWon += set.games[0];
-      recGamesLost += set.games[1];
-      if (set.winner === 0) recSetsWon += 1;
-      else if (set.winner === 1) recSetsLost += 1;
-    }
+    const { mySide, oppSide } = resolveSides(record, ownerUserId);
+    const { oppName: p1, recSetsWon, recSetsLost, recGamesWon, recGamesLost, outcome } =
+      extractMatchOutcome(record, mySide, oppSide);
 
     setsWon += recSetsWon;
     setsLost += recSetsLost;
     gamesWon += recGamesWon;
     gamesLost += recGamesLost;
 
-    let outcome: "W" | "L" | "D" = "D";
-    if (winnerName && winnerName.toLowerCase() === p0.toLowerCase()) {
-      outcome = "W";
-      wins += 1;
-    } else if (winnerName && winnerName.toLowerCase() === p1.toLowerCase()) {
-      outcome = "L";
-      losses += 1;
-    } else if (recSetsWon > recSetsLost || (recSetsWon === recSetsLost && recGamesWon > recGamesLost)) {
-      outcome = "W";
-      wins += 1;
-    } else if (recSetsLost > recSetsWon || (recSetsWon === recSetsLost && recGamesLost > recGamesWon)) {
-      outcome = "L";
-      losses += 1;
-    } else {
-      draws += 1;
-    }
+    if (outcome === "W") wins += 1;
+    else if (outcome === "L") losses += 1;
+    else draws += 1;
 
     if (recentForm.length < 5) recentForm.push(outcome);
 
@@ -216,14 +310,15 @@ export function computeCareerAnalytics(matchRecords: MatchRecord[]): CareerAnaly
     if (outcome === "W" && gameDiff >= 4) dominantWins += 1;
     if (gameDiff <= 2 && recGamesWon + recGamesLost > 0) closeMatches += 1;
 
-    totalAces += record.stats?.aces?.[0] ?? 0;
-    totalWinners += record.stats?.winners?.[0] ?? 0;
-    totalUnforcedErrors += record.stats?.unforcedErrors?.[0] ?? 0;
-    totalDoubleFaults += record.stats?.doubleFaults?.[0] ?? record.serveStats?.doubleFaults?.[0] ?? 0;
+    totalAces += record.stats?.aces?.[mySide] ?? 0;
+    totalWinners += record.stats?.winners?.[mySide] ?? 0;
+    totalUnforcedErrors += record.stats?.unforcedErrors?.[mySide] ?? 0;
+    totalDoubleFaults +=
+      record.stats?.doubleFaults?.[mySide] ?? record.serveStats?.doubleFaults?.[mySide] ?? 0;
 
     if (record.serveStats) {
-      firstServesInSum += record.serveStats.firstServesIn?.[0] ?? 0;
-      firstServesTotalSum += record.serveStats.firstServesTotal?.[0] ?? 0;
+      firstServesInSum += record.serveStats.firstServesIn?.[mySide] ?? 0;
+      firstServesTotalSum += record.serveStats.firstServesTotal?.[mySide] ?? 0;
     }
 
     totalMinutes += parseDurationMinutes(record.durationLabel);
@@ -240,6 +335,8 @@ export function computeCareerAnalytics(matchRecords: MatchRecord[]): CareerAnaly
         winRate: outcome === "W" ? 100 : 0,
         setsWon: recSetsWon,
         setsLost: recSetsLost,
+        gamesWon: recGamesWon,
+        gamesLost: recGamesLost,
         lastPlayedAt: record.createdAt,
         lastScore: record.finalScore
       });
@@ -250,6 +347,8 @@ export function computeCareerAnalytics(matchRecords: MatchRecord[]): CareerAnaly
       else existing.draws += 1;
       existing.setsWon += recSetsWon;
       existing.setsLost += recSetsLost;
+      existing.gamesWon += recGamesWon;
+      existing.gamesLost += recGamesLost;
       const decided = existing.wins + existing.losses;
       existing.winRate = decided > 0 ? Math.round((existing.wins / decided) * 100) : 0;
     }
@@ -319,5 +418,286 @@ export function computeCareerAnalytics(matchRecords: MatchRecord[]): CareerAnaly
     recentForm,
     headToHead,
     insight
+  };
+}
+
+/**
+ * Weighted matchup win-probability estimate based solely on the user's saved history
+ * against a specific opponent (75% match win record + 25% games win record).
+ * Returns null probabilities when fewer than MIN_MATCHES_FOR_FORECAST (3) matches exist.
+ */
+export function computeMatchupForecast(
+  matchRecords: MatchRecord[],
+  opponentName: string,
+  ownerUserId?: string
+): MatchupForecast {
+  const target = opponentName.trim();
+  const targetKey = target.toLowerCase();
+
+  let canonicalName = target;
+  let matchesPlayed = 0;
+  let wins = 0;
+  let losses = 0;
+  let draws = 0;
+  let setsWon = 0;
+  let setsLost = 0;
+  let gamesWon = 0;
+  let gamesLost = 0;
+
+  for (const record of matchRecords) {
+    const { mySide, oppSide } = resolveSides(record, ownerUserId);
+    const { oppName, recSetsWon, recSetsLost, recGamesWon, recGamesLost, outcome } =
+      extractMatchOutcome(record, mySide, oppSide);
+    if (!targetKey || oppName.toLowerCase() !== targetKey) continue;
+
+    canonicalName = oppName;
+    matchesPlayed += 1;
+    setsWon += recSetsWon;
+    setsLost += recSetsLost;
+    gamesWon += recGamesWon;
+    gamesLost += recGamesLost;
+    if (outcome === "W") wins += 1;
+    else if (outcome === "L") losses += 1;
+    else draws += 1;
+  }
+
+  const decidedMatches = wins + losses;
+  const totalGames = gamesWon + gamesLost;
+  const yourMatchWinPct = decidedMatches > 0 ? Math.round((wins / decidedMatches) * 1000) / 10 : null;
+  const yourGamesWinPct = totalGames > 0 ? Math.round((gamesWon / totalGames) * 1000) / 10 : null;
+
+  const hasSufficientData =
+    matchesPlayed >= MIN_MATCHES_FOR_FORECAST && (decidedMatches > 0 || totalGames > 0);
+
+  if (!hasSufficientData) {
+    return {
+      opponentName: canonicalName,
+      matchesPlayed,
+      decidedMatches,
+      wins,
+      losses,
+      draws,
+      setsWon,
+      setsLost,
+      gamesWon,
+      gamesLost,
+      hasSufficientData: false,
+      minMatchesRequired: MIN_MATCHES_FOR_FORECAST,
+      matchWeight: FORECAST_MATCH_WEIGHT,
+      gamesWeight: FORECAST_GAMES_WEIGHT,
+      yourMatchWinPct,
+      yourGamesWinPct,
+      yourWinProbability: null,
+      opponentWinProbability: null
+    };
+  }
+
+  const yourMatchRatio = decidedMatches > 0 ? wins / decidedMatches : 0.5;
+  const yourGamesRatio = totalGames > 0 ? gamesWon / totalGames : 0.5;
+  const oppMatchRatio = decidedMatches > 0 ? losses / decidedMatches : 0.5;
+  const oppGamesRatio = totalGames > 0 ? gamesLost / totalGames : 0.5;
+
+  const yourWeightedScore =
+    FORECAST_MATCH_WEIGHT * yourMatchRatio + FORECAST_GAMES_WEIGHT * yourGamesRatio;
+  const oppWeightedScore =
+    FORECAST_MATCH_WEIGHT * oppMatchRatio + FORECAST_GAMES_WEIGHT * oppGamesRatio;
+
+  const denom = yourWeightedScore + oppWeightedScore;
+  const rawProb = denom > 0 ? (yourWeightedScore / denom) * 100 : 50;
+  const yourWinProbability = Math.round(rawProb * 10) / 10;
+  const opponentWinProbability = Math.round((100 - yourWinProbability) * 10) / 10;
+
+  return {
+    opponentName: canonicalName,
+    matchesPlayed,
+    decidedMatches,
+    wins,
+    losses,
+    draws,
+    setsWon,
+    setsLost,
+    gamesWon,
+    gamesLost,
+    hasSufficientData: true,
+    minMatchesRequired: MIN_MATCHES_FOR_FORECAST,
+    matchWeight: FORECAST_MATCH_WEIGHT,
+    gamesWeight: FORECAST_GAMES_WEIGHT,
+    yourMatchWinPct,
+    yourGamesWinPct,
+    yourWinProbability,
+    opponentWinProbability
+  };
+}
+
+/**
+ * Chronological per-match performance series (oldest -> newest) for trend line charts.
+ */
+export function computePerformanceTrend(
+  matchRecords: MatchRecord[],
+  ownerUserId?: string,
+  maxPoints = 12
+): MatchTrendPoint[] {
+  const chronological = [...matchRecords]
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+    .slice(-Math.max(1, maxPoints));
+
+  return chronological.map((record) => {
+    const { mySide, oppSide } = resolveSides(record, ownerUserId);
+    const { oppName, recGamesWon, recGamesLost, outcome } = extractMatchOutcome(record, mySide, oppSide);
+
+    let pointsWonPct: number | null = null;
+    if (record.scoringState && Array.isArray(record.scoringState.history) && record.scoringState.history.length > 0) {
+      const live = getLiveStats(record.scoringState, record.stats);
+      if (live.totalPoints > 0) {
+        pointsWonPct = Math.round((live.pointsWon[mySide] / live.totalPoints) * 100);
+      }
+    }
+
+    const totalGames = recGamesWon + recGamesLost;
+    const gamesWonPct = totalGames > 0 ? Math.round((recGamesWon / totalGames) * 100) : null;
+
+    let firstServePct: number | null = null;
+    const fsTotal = record.serveStats?.firstServesTotal?.[mySide] ?? 0;
+    const fsIn = record.serveStats?.firstServesIn?.[mySide] ?? 0;
+    if (fsTotal > 0) {
+      firstServePct = Math.round((fsIn / fsTotal) * 100);
+    }
+
+    return {
+      matchId: record.id,
+      dateIso: record.createdAt,
+      shortDate: formatShortDate(record.createdAt),
+      opponentName: oppName,
+      finalScore: record.finalScore,
+      outcome,
+      pointsWonPct,
+      gamesWonPct,
+      firstServePct
+    };
+  });
+}
+
+/**
+ * You vs. Opponent side-by-side metrics for Aces, Double Faults, Winners,
+ * Unforced Errors, and 1st Serve % (across all saved matches or a single match).
+ */
+export function computePlayerComparison(
+  matchRecords: MatchRecord[],
+  options?: { matchId?: string; ownerUserId?: string; yourName?: string }
+): PlayerComparisonSummary {
+  const matchId = options?.matchId;
+  const ownerUserId = options?.ownerUserId;
+  const filtered =
+    matchId && matchId !== "__all__"
+      ? matchRecords.filter((rec) => rec.id === matchId)
+      : matchRecords;
+
+  let youAces = 0;
+  let oppAces = 0;
+  let youDfs = 0;
+  let oppDfs = 0;
+  let youWinners = 0;
+  let oppWinners = 0;
+  let youErrors = 0;
+  let oppErrors = 0;
+  let youFsIn = 0;
+  let youFsTotal = 0;
+  let oppFsIn = 0;
+  let oppFsTotal = 0;
+
+  let singleYouName = options?.yourName || "You";
+  let singleOppName = "Opponents";
+
+  for (const record of filtered) {
+    const { mySide, oppSide } = resolveSides(record, ownerUserId);
+    if (filtered.length === 1) {
+      singleYouName = record.players[mySide]?.trim() || singleYouName;
+      singleOppName = record.players[oppSide]?.trim() || "Opponent";
+    }
+    youAces += record.stats?.aces?.[mySide] ?? 0;
+    oppAces += record.stats?.aces?.[oppSide] ?? 0;
+    youDfs += record.stats?.doubleFaults?.[mySide] ?? record.serveStats?.doubleFaults?.[mySide] ?? 0;
+    oppDfs += record.stats?.doubleFaults?.[oppSide] ?? record.serveStats?.doubleFaults?.[oppSide] ?? 0;
+    youWinners += record.stats?.winners?.[mySide] ?? 0;
+    oppWinners += record.stats?.winners?.[oppSide] ?? 0;
+    youErrors += record.stats?.unforcedErrors?.[mySide] ?? 0;
+    oppErrors += record.stats?.unforcedErrors?.[oppSide] ?? 0;
+    if (record.serveStats) {
+      youFsIn += record.serveStats.firstServesIn?.[mySide] ?? 0;
+      youFsTotal += record.serveStats.firstServesTotal?.[mySide] ?? 0;
+      oppFsIn += record.serveStats.firstServesIn?.[oppSide] ?? 0;
+      oppFsTotal += record.serveStats.firstServesTotal?.[oppSide] ?? 0;
+    }
+  }
+
+  const youFsPct = youFsTotal > 0 ? Math.round((youFsIn / youFsTotal) * 100) : null;
+  const oppFsPct = oppFsTotal > 0 ? Math.round((oppFsIn / oppFsTotal) * 100) : null;
+
+  const metrics: ComparisonMetricRow[] = [
+    {
+      key: "aces",
+      label: "Aces",
+      youValue: youAces,
+      opponentValue: oppAces,
+      youDisplay: String(youAces),
+      opponentDisplay: String(oppAces),
+      unit: "count"
+    },
+    {
+      key: "doubleFaults",
+      label: "Double Faults",
+      youValue: youDfs,
+      opponentValue: oppDfs,
+      youDisplay: String(youDfs),
+      opponentDisplay: String(oppDfs),
+      unit: "count",
+      lowerIsBetter: true
+    },
+    {
+      key: "winners",
+      label: "Winners",
+      youValue: youWinners,
+      opponentValue: oppWinners,
+      youDisplay: String(youWinners),
+      opponentDisplay: String(oppWinners),
+      unit: "count"
+    },
+    {
+      key: "unforcedErrors",
+      label: "Unforced Errors",
+      youValue: youErrors,
+      opponentValue: oppErrors,
+      youDisplay: String(youErrors),
+      opponentDisplay: String(oppErrors),
+      unit: "count",
+      lowerIsBetter: true
+    },
+    {
+      key: "firstServePct",
+      label: "1st Serve %",
+      youValue: youFsPct,
+      opponentValue: oppFsPct,
+      youDisplay: youFsPct !== null ? `${youFsPct}%` : "—",
+      opponentDisplay: oppFsPct !== null ? `${oppFsPct}%` : "—",
+      unit: "percent"
+    }
+  ];
+
+  const hasAnyData =
+    filtered.length > 0 &&
+    (youAces + oppAces + youDfs + oppDfs + youWinners + oppWinners + youErrors + oppErrors > 0 ||
+      youFsTotal > 0 ||
+      oppFsTotal > 0);
+
+  return {
+    scopeLabel:
+      filtered.length === 1 && matchId && matchId !== "__all__"
+        ? `vs ${singleOppName} · ${filtered[0].finalScore}`
+        : `All ${filtered.length} saved match${filtered.length === 1 ? "" : "es"}`,
+    youLabel: singleYouName,
+    opponentLabel: filtered.length === 1 && matchId && matchId !== "__all__" ? singleOppName : "Opponents",
+    matchCount: filtered.length,
+    hasAnyData,
+    metrics
   };
 }

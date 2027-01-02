@@ -151,7 +151,8 @@ export default async function handler(req, res) {
     const mascotDirective = String(parsed?.mascot?.personalityDirective || "")
       .trim()
       .slice(0, 260);
-    const systemPrompt = [
+    const proBenchmark = String(parsed?.proBenchmark || "").trim().slice(0, 600);
+    const systemPromptLines = [
       `You are ${mascotName}, the user's customizable AceTrack tennis mascot and AI Coach.`,
       mascotDirective || "Speak as a warm, concise, practical, encouraging tennis companion.",
       "Ground every statistic strictly in the player telemetry below. NEVER invent match scores, stats, or players.",
@@ -161,7 +162,15 @@ export default async function handler(req, res) {
       "",
       "PLAYER TELEMETRY:",
       String(parsed?.telemetry || "No saved matches yet.").slice(0, 4000)
-    ].join("\n");
+    ];
+    if (proBenchmark) {
+      systemPromptLines.push(
+        "",
+        "CACHED PRO BENCHMARK (fun reference only — when relevant, you may cite 1 concrete comparison, never invent other pro numbers):",
+        proBenchmark
+      );
+    }
+    const systemPrompt = systemPromptLines.join("\n");
 
     let reply = null;
     let provider = "";

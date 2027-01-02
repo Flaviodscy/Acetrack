@@ -19,7 +19,8 @@ export type CompanionActionType =
   | "open-clips"
   | "open-social"
   | "open-profile"
-  | "open-support";
+  | "open-support"
+  | "open-pro-compare";
 
 export type CompanionAction = {
   label: string;
@@ -34,6 +35,7 @@ export type CompanionContext = {
   isMatchLive: boolean;
   cameraClipCount: number;
   ownerUserId?: string;
+  proBenchmarkNote?: string;
 };
 
 export type CompanionMessage = {
@@ -362,6 +364,22 @@ export function generateCompanionReply(
   }
 
   // 6. Drills / serve / forehand / backhand / warm-up / mental
+  if (/\b(compare|comparar|pro benchmark|top 100|atp|wta|sinner|alcaraz|djokovic|swiatek|sabalenka)\b/.test(q)) {
+    const mascot = resolveActiveMascot(ctx.profile.coachMascot);
+    if (ctx.proBenchmarkNote) {
+      return {
+        content: `${mascot.name} here — using your cached pro reference: ${ctx.proBenchmarkNote}`,
+        source: "on-device",
+        actions: [{ label: "Compare with a Pro", type: "open-pro-compare" }]
+      };
+    }
+    return {
+      content: `${mascot.name} here! Open Compare with a Pro to pick an ATP or WTA player and see how your AceTrack match stats stack up against pro tour averages.`,
+      source: "on-device",
+      actions: [{ label: "Compare with a Pro", type: "open-pro-compare" }]
+    };
+  }
+
   if (/\b(drill|practice|warm|serve|forehand|backhand|mental|nerve|focus|consistency)\b/.test(q)) {
     if (q.includes("serve")) {
       return {

@@ -128,33 +128,33 @@ export function OnboardingIntroModal({
             <div className="onboarding-slide">
               <div className="onboarding-hero-badge">
                 <Play size={22} />
-                <span>STEP 1 OF 4 · COURTSIDE SCORING</span>
+                <span>STEP 1 OF 4 · EASY SCORING</span>
               </div>
               <h2>Score every point with one tap.</h2>
               <p className="onboarding-lead">
-                AceTrack keeps live tennis scoring effortless between points—even offline with zero cell signal.
+                Keep score easily on any court — even offline with no cell signal.
               </p>
 
               <div className="onboarding-feature-list">
                 <div className="onboarding-feature-item">
                   <span className="onboarding-icon"><Zap size={18} /></span>
                   <div>
-                    <strong>1-Tap Point + Retro-Tagging</strong>
-                    <small>Tap <b>Point</b> first, then optionally tag the last point as an Ace, Winner, or Error.</small>
+                    <strong>One tap per point</strong>
+                    <small>Tap who won the point. Made a mistake? Tap <b>Undo</b> anytime.</small>
                   </div>
                 </div>
                 <div className="onboarding-feature-item">
                   <span className="onboarding-icon"><Sparkles size={18} /></span>
                   <div>
-                    <strong>Honest 1st-Serve Tracking</strong>
-                    <small>Tap <b>1st Serve Fault</b> once to track 1st-serve %, 2nd serves, and double faults accurately.</small>
+                    <strong>Simple serve &amp; shot tracking</strong>
+                    <small>Optional buttons let you mark a missed 1st serve, an Ace, or a Winner when you want.</small>
                   </div>
                 </div>
                 <div className="onboarding-feature-item">
                   <span className="onboarding-icon"><Trophy size={18} /></span>
                   <div>
-                    <strong>Instant Match Cards &amp; Career H2H</strong>
-                    <small>Every saved match updates your Head-to-Head rivalries, AI Coach tips, and string hours.</small>
+                    <strong>Photo match cards &amp; personal Coach</strong>
+                    <small>Save your match to see your stats, share a photo card, or chat with your custom AI Coach.</small>
                   </div>
                 </div>
               </div>
@@ -165,40 +165,40 @@ export function OnboardingIntroModal({
             <div className="onboarding-slide">
               <div className="onboarding-hero-badge">
                 <Camera size={22} />
-                <span>STEP 2 OF 4 · AI CAMERA &amp; REMOTE</span>
+                <span>STEP 2 OF 4 · OPTIONAL CAMERA &amp; REMOTE</span>
               </div>
-              <h2>Turn two phones into a pro line-calling rig.</h2>
+              <h2>Optional: Film your match or use a 2nd phone.</h2>
               <p className="onboarding-lead">
-                Record point clips with a TV scoreboard overlay, AI line calls, and hands-free remote scoring.
+                Only have one phone? You&apos;re already set. With two phones, you can record points and score from afar.
               </p>
 
               <ol className="onboarding-steps-list">
                 <li>
                   <span className="step-num">1</span>
                   <div>
-                    <strong>Mount Phone A high on the fence or tripod</strong>
-                    <small>Tap <b>Start Match → High Tripod Setup</b>. Screen wake lock keeps the camera alive.</small>
+                    <strong>Place Phone A on a fence or tripod</strong>
+                    <small>Open <b>Start Match → More ways to play → Film with a 2nd phone</b>.</small>
                   </div>
                 </li>
                 <li>
                   <span className="step-num">2</span>
                   <div>
-                    <strong>Pair Phone B or Apple Watch (No login needed)</strong>
-                    <small>Scan the QR code or enter the <b>6-digit code</b> on your second device.</small>
+                    <strong>Connect Phone B or your Watch (no login needed)</strong>
+                    <small>Scan the QR code or type the <b>6-digit code</b> on your second device.</small>
                   </div>
                 </li>
                 <li>
                   <span className="step-num">3</span>
                   <div>
-                    <strong>Aim court lines &amp; score remotely</strong>
-                    <small>Lock tracking from the baseline, review dead-time trimmed clips, or broadcast live.</small>
+                    <strong>Score remotely &amp; save highlight clips</strong>
+                    <small>Control the scoreboard from the baseline or share a live score link with family and friends.</small>
                   </div>
                 </li>
               </ol>
 
               <div className="onboarding-tip-strip">
                 <Smartphone size={16} />
-                <span>Only have one phone? Use manual 1-tap scoring or Voice Umpire hands-free!</span>
+                <span>You can skip this completely and just score with simple taps or Voice Umpire!</span>
               </div>
             </div>
           )}
@@ -207,33 +207,33 @@ export function OnboardingIntroModal({
             <div className="onboarding-slide">
               <div className="onboarding-hero-badge">
                 <MapPin size={22} />
-                <span>STEP 3 OF 4 · COURTS, HITS &amp; LADDERS</span>
+                <span>STEP 3 OF 4 · COURTS &amp; HITTING PARTNERS</span>
               </div>
-              <h2>Find indoor &amp; outdoor courts and players around you.</h2>
+              <h2>Find courts and players near you.</h2>
               <p className="onboarding-lead">
-                Open the <b>Social</b> tab to discover real courts, check live conditions, and organize hits in seconds.
+                Open the <b>Social</b> tab anytime to check local courts, weather, and friendly matches.
               </p>
 
               <div className="onboarding-feature-list">
                 <div className="onboarding-feature-item">
                   <span className="onboarding-icon"><MapPin size={18} /></span>
                   <div>
-                    <strong>Indoor, Outdoor &amp; Live Weather</strong>
-                    <small>Search any city or use GPS to see ratings, open hours, wind/rain playability, and walking/driving ETA.</small>
+                    <strong>Nearby courts &amp; live weather</strong>
+                    <small>Search any city or use GPS to see indoor/outdoor courts, rain risk, and directions.</small>
                   </div>
                 </div>
                 <div className="onboarding-feature-item">
                   <span className="onboarding-icon"><Users size={18} /></span>
                   <div>
-                    <strong>Host Open Hits &amp; Share Invites</strong>
-                    <small>Tap <b>Host Hit</b> on any court, pick an NTRP band, and share a link with 1-tap Calendar export.</small>
+                    <strong>Invite players for a hit</strong>
+                    <small>Post an open session on any court, pick a skill level, and share the invite link.</small>
                   </div>
                 </div>
                 <div className="onboarding-feature-item">
                   <span className="onboarding-icon"><Trophy size={18} /></span>
                   <div>
-                    <strong>Monthly City Flex Box Ladders</strong>
-                    <small>Join or launch a local NTRP box league in <b>Social → Hits</b> to play level-matched sets.</small>
+                    <strong>Friendly local leagues</strong>
+                    <small>Join or start a monthly flex ladder in <b>Social → Hits</b> to play players at your level.</small>
                   </div>
                 </div>
               </div>
@@ -244,11 +244,11 @@ export function OnboardingIntroModal({
             <div className="onboarding-slide">
               <div className="onboarding-hero-badge">
                 <Check size={22} />
-                <span>STEP 4 OF 4 · 15-SECOND SETUP</span>
+                <span>STEP 4 OF 4 · QUICK PROFILE (OPTIONAL)</span>
               </div>
-              <h2>Personalize your court profile.</h2>
+              <h2>Tell us your name so your scoreboard is ready.</h2>
               <p className="onboarding-lead">
-                Set your name, city, and NTRP skill level so courts, Open Hits, and match cards are ready out of the box.
+                Everything here is optional — you can change it anytime on your Profile tab.
               </p>
 
               <div className="onboarding-setup-form">
@@ -272,7 +272,7 @@ export function OnboardingIntroModal({
                 </div>
 
                 <div className="onboarding-picker-block">
-                  <span>Skill Level (NTRP)</span>
+                  <span>Your Tennis Level (optional)</span>
                   <div className="onboarding-pill-grid">
                     {NTRP_LEVELS.map((lvl) => (
                       <button

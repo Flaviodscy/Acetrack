@@ -23,12 +23,19 @@ export const MASCOT_ARCHETYPES: Array<{
   tagline: string;
   defaultName: string;
 }> = [
-  { id: "ace-ball", label: "Ace", tagline: "Energetic Tennis Buddy", defaultName: "Ace" },
-  { id: "smash-fox", label: "Smash", tagline: "Sharp Court Tactician", defaultName: "Smash" },
-  { id: "volley-bot", label: "Volley", tagline: "Precision Robo-Coach", defaultName: "Volley" },
-  { id: "clay-owl", label: "Clay", tagline: "Wise Grand Slam Sage", defaultName: "Clay" },
-  { id: "spark-cat", label: "Spark", tagline: "Agile Reflex Lynx", defaultName: "Spark" }
+  { id: "ace-ball", label: "Ace", tagline: "Classic Tennis Ball", defaultName: "Ace" },
+  { id: "smash-racket", label: "Racket", tagline: "Power Tennis Racket", defaultName: "Racket" },
+  { id: "champ-trophy", label: "Champ", tagline: "Grand Slam Trophy", defaultName: "Champ" },
+  { id: "ball-machine", label: "Cannon", tagline: "Serve Ball Machine", defaultName: "Cannon" },
+  { id: "ball-can", label: "Pop", tagline: "Fresh Tennis Ball Can", defaultName: "Pop" }
 ];
+
+const LEGACY_ARCHETYPE_MAP: Record<string, MascotArchetype> = {
+  "smash-fox": "smash-racket",
+  "clay-owl": "champ-trophy",
+  "volley-bot": "ball-machine",
+  "spark-cat": "ball-can"
+};
 
 export const MASCOT_PALETTES: Array<{
   id: MascotPalette;
@@ -108,8 +115,11 @@ export function getPersonalitySpec(personality: MascotPersonality) {
 }
 
 export function normalizeMascotConfig(raw?: Partial<CoachMascotConfig> | null): CoachMascotConfig {
-  const archetype = MASCOT_ARCHETYPES.some((a) => a.id === raw?.archetype)
-    ? (raw!.archetype as MascotArchetype)
+  const mappedArchetype = raw?.archetype
+    ? (LEGACY_ARCHETYPE_MAP[String(raw.archetype)] ?? raw.archetype)
+    : undefined;
+  const archetype = MASCOT_ARCHETYPES.some((a) => a.id === mappedArchetype)
+    ? (mappedArchetype as MascotArchetype)
     : DEFAULT_COACH_MASCOT.archetype;
   const palette = MASCOT_PALETTES.some((p) => p.id === raw?.palette)
     ? (raw!.palette as MascotPalette)

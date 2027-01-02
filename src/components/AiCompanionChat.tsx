@@ -9,7 +9,8 @@ import {
   Palette,
   LifeBuoy,
   Check,
-  X
+  X,
+  Trophy
 } from "lucide-react";
 import {
   buildTelemetrySummary,
@@ -45,7 +46,14 @@ import type {
   SupportMessageCategory
 } from "../types/domain";
 import { CoachMascotAvatar, type MascotMood } from "./CoachMascotAvatar";
+import { MatchupForecastCard } from "./MatchupForecastCard";
 import { CoachingTipsCard } from "./TennisNewsCard";
+import { ProCompareView } from "./ProCompareView";
+import {
+  buildCoachProBenchmarkNote,
+  computeUserCareerAverages,
+  loadSelectedProBenchmark
+} from "../lib/proStats";
 
 const STORAGE_KEY = "acetrack:ai-companion-messages";
 const MAX_MESSAGES = 40;
@@ -115,6 +123,8 @@ export function AiCompanionChat({
   );
   const [showStudio, setShowStudio] = useState(false);
   const [savingMascot, setSavingMascot] = useState(false);
+  const [showProCompare, setShowProCompare] = useState(false);
+  const [cachedProVersion, setCachedProVersion] = useState(0);
 
   const [showSupport, setShowSupport] = useState(false);
   const [supportCategory, setSupportCategory] = useState<SupportMessageCategory>("support");
@@ -163,15 +173,23 @@ export function AiCompanionChat({
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, isThinking]);
 
+  const proBenchmarkNote = useMemo(() => {
+    const cachedPro = loadSelectedProBenchmark();
+    if (!cachedPro) return "";
+    const userAvg = computeUserCareerAverages(context.matchRecords, context.ownerUserId);
+    return buildCoachProBenchmarkNote(cachedPro, userAvg);
+  }, [context.matchRecords, context.ownerUserId, cachedProVersion, showProCompare]);
+
   const activeContext = useMemo<CompanionContext>(
     () => ({
       ...context,
+      proBenchmarkNote,
       profile: {
         ...context.profile,
         coachMascot: mascot
       }
     }),
-    [context, mascot]
+    [context, mascot, proBenchmarkNote]
   );
 
   const personalitySpec = useMemo(() => getPersonalitySpec(mascot.personality), [mascot.personality]);
@@ -205,7 +223,14 @@ export function AiCompanionChat({
   function handleActionClick(actionType: CompanionActionType) {
     if (actionType === "open-support") {
       setShowStudio(false);
+      setShowProCompare(false);
       setShowSupport(true);
+      return;
+    }
+    if (actionType === "open-pro-compare") {
+      setShowStudio(false);
+      setShowSupport(false);
+      setShowProCompare(true);
       return;
     }
     onRunAction(actionType);
@@ -237,6 +262,7 @@ export function AiCompanionChat({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           telemetry: buildTelemetrySummary(activeContext),
+          proBenchmark: proBenchmarkNote || undefined,
           mascot: {
             name: mascot.name,
             archetype: mascot.archetype,
@@ -310,12 +336,20 @@ export function AiCompanionChat({
   function openMascotStudio() {
     setMascotDraft(mascot);
     setShowSupport(false);
+    setShowProCompare(false);
     setShowStudio((prev) => !prev);
   }
 
   function openSupportDrawer() {
     setShowStudio(false);
+    setShowProCompare(false);
     setShowSupport((prev) => !prev);
+  }
+
+  function openProCompare() {
+    setShowStudio(false);
+    setShowSupport(false);
+    setShowProCompare((prev) => !prev);
   }
 
   async function handleSaveMascot() {
@@ -409,6 +443,15 @@ export function AiCompanionChat({
         <div className="coach-header-actions">
           <button
             type="button"
+            className={showProCompare ? "ghost-button coach-action-btn is-active" : "ghost-button coach-action-btn"}
+            onClick={openProCompare}
+            aria-expanded={showProCompare}
+          >
+            <Trophy size={15} />
+            <span>Compare Pro</span>
+          </button>
+          <button
+            type="button"
             className={showStudio ? "ghost-button coach-action-btn is-active" : "ghost-button coach-action-btn"}
             onClick={openMascotStudio}
             aria-expanded={showStudio}
@@ -435,6 +478,20 @@ export function AiCompanionChat({
           </button>
         </div>
       </header>
+
+      {/* Compare with a Pro (AcesAPI cached view) */}
+      {showProCompare && (
+        <ProCompareView
+          matchRecords={context.matchRecords}
+          ownerUserId={context.ownerUserId}
+          userName={context.profile.name}
+          onClose={() => {
+            setShowProCompare(false);
+            setCachedProVersion((v) => v + 1);
+          }}
+          onStartMatch={() => onRunAction("start-match")}
+        />
+      )}
 
       {/* Mascot Customization Studio */}
       {showStudio && (
@@ -722,6 +779,12 @@ export function AiCompanionChat({
               </div>
             )}
           </aside>
+
+          <MatchupForecastCard
+            matchRecords={context.matchRecords}
+            ownerUserId={context.ownerUserId}
+            yourName={context.profile.name}
+          />
 
           <CoachingTipsCard />
         </div>

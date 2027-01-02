@@ -17,101 +17,129 @@ export function CoachMascotAvatar({
   const palette = getPaletteSpec(mascot.palette);
   const uid = `${mascot.archetype}-${mascot.palette}-${size}`;
 
-  const renderEarsOrTop = () => {
-    if (mascot.archetype === "smash-fox") {
-      return (
-        <g>
-          {/* Left & right fox ears */}
-          <path d="M22 36 L14 10 L40 24 Z" fill={palette.primary} stroke={palette.secondary} strokeWidth="2.5" strokeLinejoin="round" />
-          <path d="M22 30 L18 16 L33 24 Z" fill="#fff4ea" opacity="0.9" />
-          <path d="M78 36 L86 10 L60 24 Z" fill={palette.primary} stroke={palette.secondary} strokeWidth="2.5" strokeLinejoin="round" />
-          <path d="M78 30 L82 16 L67 24 Z" fill="#fff4ea" opacity="0.9" />
-        </g>
-      );
-    }
-    if (mascot.archetype === "spark-cat") {
-      return (
-        <g>
-          {/* Sleek lynx/cat ears with tufts */}
-          <path d="M24 38 L18 12 L42 25 Z" fill={palette.primary} stroke={palette.secondary} strokeWidth="2.5" strokeLinejoin="round" />
-          <path d="M25 32 L22 18 L36 26 Z" fill={palette.accent} />
-          <path d="M76 38 L82 12 L58 25 Z" fill={palette.primary} stroke={palette.secondary} strokeWidth="2.5" strokeLinejoin="round" />
-          <path d="M75 32 L78 18 L64 26 Z" fill={palette.accent} />
-        </g>
-      );
-    }
-    if (mascot.archetype === "volley-bot") {
-      return (
-        <g>
-          {/* Antenna */}
-          <line x1="50" y1="22" x2="50" y2="9" stroke={palette.secondary} strokeWidth="3.5" strokeLinecap="round" />
-          <circle cx="50" cy="8" r="5" fill={palette.primary} stroke={palette.secondary} strokeWidth="2" />
-          {/* Side ear pods */}
-          <rect x="10" y="42" width="9" height="20" rx="4" fill={palette.secondary} />
-          <rect x="81" y="42" width="9" height="20" rx="4" fill={palette.secondary} />
-        </g>
-      );
-    }
-    if (mascot.archetype === "clay-owl") {
-      return (
-        <g>
-          {/* Wise owl ear tufts */}
-          <path d="M22 36 Q16 18 32 22 Z" fill={palette.accent} stroke={palette.secondary} strokeWidth="2" />
-          <path d="M78 36 Q84 18 68 22 Z" fill={palette.accent} stroke={palette.secondary} strokeWidth="2" />
-        </g>
-      );
-    }
-    return null;
-  };
-
   const renderBody = () => {
-    if (mascot.archetype === "volley-bot") {
+    // 1. Classic Tennis Ball ("Ace")
+    if (mascot.archetype === "ace-ball") {
       return (
         <g>
-          <rect x="18" y="22" width="64" height="62" rx="22" fill={`url(#grad-${uid})`} stroke={palette.secondary} strokeWidth="3" />
-          {/* Visor screen */}
-          <rect x="25" y="36" width="50" height="30" rx="13" fill={palette.secondary} />
-        </g>
-      );
-    }
-    return (
-      <g>
-        <circle cx="50" cy="54" r="34" fill={`url(#grad-${uid})`} stroke={palette.secondary} strokeWidth="3" />
-        {/* Tennis ball seams for Ace */}
-        {mascot.archetype === "ace-ball" && (
-          <g stroke="rgba(255,255,255,0.88)" strokeWidth="2.8" fill="none" strokeLinecap="round">
+          <circle cx="50" cy="54" r="34" fill={`url(#grad-${uid})`} stroke={palette.secondary} strokeWidth="3" />
+          <g stroke="rgba(255,255,255,0.92)" strokeWidth="3" fill="none" strokeLinecap="round">
             <path d="M23 33 Q37 54 23 75" />
             <path d="M77 33 Q63 54 77 75" />
           </g>
-        )}
-        {/* Cheek fur markings for Fox */}
-        {mascot.archetype === "smash-fox" && (
-          <path d="M20 58 Q36 52 50 66 Q64 52 80 58 Q74 84 50 86 Q26 84 20 58 Z" fill="#fff7ef" opacity="0.92" />
-        )}
-        {/* Owl feather spectacle rings */}
-        {mascot.archetype === "clay-owl" && (
-          <g fill="rgba(255,255,255,0.82)" stroke={palette.secondary} strokeWidth="1.5">
-            <circle cx="38" cy="51" r="11" />
-            <circle cx="62" cy="51" r="11" />
+        </g>
+      );
+    }
+
+    // 2. Power Tennis Racket ("Racket")
+    if (mascot.archetype === "smash-racket") {
+      return (
+        <g>
+          {/* Racket throat & grip */}
+          <path d="M40 73 L46 84 L54 84 L60 73" fill="none" stroke={palette.secondary} strokeWidth="3.5" strokeLinejoin="round" />
+          <rect x="46" y="83" width="8" height="12" rx="3" fill={palette.secondary} />
+          <line x1="46" y1="87" x2="54" y2="89" stroke={palette.primary} strokeWidth="1.6" />
+          <line x1="46" y1="91" x2="54" y2="93" stroke={palette.primary} strokeWidth="1.6" />
+          {/* Racket head frame */}
+          <ellipse cx="50" cy="48" rx="28" ry="32" fill="#ffffff" stroke={palette.secondary} strokeWidth="6" />
+          <ellipse cx="50" cy="48" rx="28" ry="32" fill={`url(#grad-${uid})`} opacity="0.28" />
+          <ellipse cx="50" cy="48" rx="28" ry="32" fill="none" stroke={palette.primary} strokeWidth="3" />
+          {/* Crisp tennis strings */}
+          <g stroke={palette.secondary} strokeWidth="1.1" opacity="0.26">
+            <line x1="36" y1="20" x2="36" y2="76" />
+            <line x1="43" y1="17" x2="43" y2="79" />
+            <line x1="50" y1="16" x2="50" y2="80" />
+            <line x1="57" y1="17" x2="57" y2="79" />
+            <line x1="64" y1="20" x2="64" y2="76" />
+            <line x1="25" y1="34" x2="75" y2="34" />
+            <line x1="22" y1="43" x2="78" y2="43" />
+            <line x1="22" y1="53" x2="78" y2="53" />
+            <line x1="25" y1="62" x2="75" y2="62" />
           </g>
-        )}
-        {/* Cat whiskers */}
-        {mascot.archetype === "spark-cat" && (
-          <g stroke={palette.secondary} strokeWidth="1.8" strokeLinecap="round" opacity="0.65">
-            <line x1="17" y1="57" x2="29" y2="59" />
-            <line x1="16" y1="63" x2="28" y2="63" />
-            <line x1="83" y1="57" x2="71" y2="59" />
-            <line x1="84" y1="63" x2="72" y2="63" />
-          </g>
-        )}
+        </g>
+      );
+    }
+
+    // 3. Grand Slam Trophy ("Champ")
+    if (mascot.archetype === "champ-trophy") {
+      return (
+        <g>
+          {/* Twin curved trophy handles */}
+          <path d="M24 34 C11 34 11 56 26 57" fill="none" stroke={palette.secondary} strokeWidth="5" strokeLinecap="round" />
+          <path d="M24 34 C11 34 11 56 26 57" fill="none" stroke={palette.primary} strokeWidth="2.4" strokeLinecap="round" />
+          <path d="M76 34 C89 34 89 56 74 57" fill="none" stroke={palette.secondary} strokeWidth="5" strokeLinecap="round" />
+          <path d="M76 34 C89 34 89 56 74 57" fill="none" stroke={palette.primary} strokeWidth="2.4" strokeLinecap="round" />
+          {/* Pedestal stem & base */}
+          <rect x="44" y="74" width="12" height="10" rx="2" fill={palette.accent} stroke={palette.secondary} strokeWidth="2.2" />
+          <path d="M32 88 Q32 82 40 82 L60 82 Q68 82 68 88 L70 92 L30 92 Z" fill={palette.secondary} />
+          {/* Main championship cup */}
+          <path
+            d="M24 27 L76 27 L73 56 Q71 76 50 76 Q29 76 27 56 Z"
+            fill={`url(#grad-${uid})`}
+            stroke={palette.secondary}
+            strokeWidth="3"
+            strokeLinejoin="round"
+          />
+          {/* Rim highlight */}
+          <rect x="21" y="24" width="58" height="7" rx="3.5" fill={palette.primary} stroke={palette.secondary} strokeWidth="2.5" />
+          {/* Subtle shine */}
+          <path d="M33 36 L34 54" stroke="rgba(255,255,255,0.65)" strokeWidth="3" strokeLinecap="round" />
+        </g>
+      );
+    }
+
+    // 4. Courtside Serve Ball Machine ("Cannon")
+    if (mascot.archetype === "ball-machine") {
+      return (
+        <g>
+          {/* Ball hopper on top with mini tennis balls peeking out */}
+          <circle cx="41" cy="21" r="7" fill="#d9ff4d" stroke={palette.secondary} strokeWidth="2" />
+          <circle cx="59" cy="21" r="7" fill="#d9ff4d" stroke={palette.secondary} strokeWidth="2" />
+          <circle cx="50" cy="17" r="7.5" fill="#d9ff4d" stroke={palette.secondary} strokeWidth="2" />
+          <path d="M27 29 L33 21 L67 21 L73 29 Z" fill={palette.accent} stroke={palette.secondary} strokeWidth="2.5" strokeLinejoin="round" />
+          {/* Wheels */}
+          <rect x="25" y="83" width="12" height="8" rx="4" fill={palette.secondary} />
+          <rect x="63" y="83" width="12" height="8" rx="4" fill={palette.secondary} />
+          {/* Machine body */}
+          <rect x="18" y="28" width="64" height="57" rx="18" fill={`url(#grad-${uid})`} stroke={palette.secondary} strokeWidth="3" />
+          {/* Digital display visor */}
+          <rect x="25" y="39" width="50" height="29" rx="12" fill={palette.secondary} />
+          {/* Ball launch port */}
+          <circle cx="50" cy="76" r="5" fill={palette.secondary} />
+          <circle cx="50" cy="76" r="2.2" fill="#d9ff4d" />
+        </g>
+      );
+    }
+
+    // 5. Fresh Pressurized Tennis Ball Can ("Pop")
+    return (
+      <g>
+        {/* Cylindrical tube body */}
+        <rect x="24" y="24" width="52" height="65" rx="14" fill={`url(#grad-${uid})`} stroke={palette.secondary} strokeWidth="3" />
+        {/* Metallic pop-top lid rim */}
+        <ellipse cx="50" cy="25" rx="26" ry="7" fill="#e2e8f0" stroke={palette.secondary} strokeWidth="2.5" />
+        <path d="M44 25 L56 25" stroke={palette.secondary} strokeWidth="2.2" strokeLinecap="round" />
+        {/* Crisp label band + mini tennis ball emblem at bottom */}
+        <rect x="26" y="37" width="48" height="36" fill="rgba(255,255,255,0.22)" />
+        <line x1="26" y1="37" x2="74" y2="37" stroke="rgba(255,255,255,0.75)" strokeWidth="2" />
+        <line x1="26" y1="73" x2="74" y2="73" stroke="rgba(255,255,255,0.75)" strokeWidth="2" />
+        <circle cx="50" cy="81" r="4.5" fill="#d9ff4d" stroke={palette.secondary} strokeWidth="1.6" />
       </g>
     );
   };
 
   const renderFace = () => {
-    const isBot = mascot.archetype === "volley-bot";
-    const eyeFill = isBot ? palette.primary : palette.secondary;
-    const eyeY = isBot ? 50 : 51;
+    const isMachine = mascot.archetype === "ball-machine";
+    const eyeFill = isMachine ? palette.primary : palette.secondary;
+    const eyeY =
+      mascot.archetype === "smash-racket"
+        ? 46
+        : mascot.archetype === "champ-trophy"
+          ? 49
+          : mascot.archetype === "ball-can"
+            ? 52
+            : 51;
+    const mouthY = eyeY + 11;
     const pupilOffset = mood === "thinking" ? 2.2 : 0;
 
     return (
@@ -124,81 +152,79 @@ export function CoachMascotAvatar({
           </g>
         ) : (
           <g className="mascot-eyes">
-            <circle cx="38" cy={eyeY} r={isBot ? 4.8 : 4.6} fill={eyeFill} />
-            <circle cx="62" cy={eyeY} r={isBot ? 4.8 : 4.6} fill={eyeFill} />
+            <circle cx="38" cy={eyeY} r={isMachine ? 4.8 : 4.5} fill={eyeFill} />
+            <circle cx="62" cy={eyeY} r={isMachine ? 4.8 : 4.5} fill={eyeFill} />
             <circle cx={39.4 + pupilOffset} cy={eyeY - 1.5} r="1.6" fill="#ffffff" />
             <circle cx={63.4 + pupilOffset} cy={eyeY - 1.5} r="1.6" fill="#ffffff" />
           </g>
         )}
 
         {/* Rosy cheeks */}
-        {!isBot && (
+        {!isMachine && (
           <g fill="#ff7a8a" opacity="0.34">
-            <ellipse cx="29" cy="60" rx="4.5" ry="2.6" />
-            <ellipse cx="71" cy="60" rx="4.5" ry="2.6" />
+            <ellipse cx="30" cy={eyeY + 8} rx="4.2" ry="2.4" />
+            <ellipse cx="70" cy={eyeY + 8} rx="4.2" ry="2.4" />
           </g>
         )}
 
-        {/* Nose / Beak */}
-        {mascot.archetype === "clay-owl" && (
-          <path d="M46 56 L54 56 L50 63 Z" fill="#f59e0b" stroke={palette.secondary} strokeWidth="1.2" strokeLinejoin="round" />
-        )}
-        {(mascot.archetype === "smash-fox" || mascot.archetype === "spark-cat") && (
-          <path d="M47 58 L53 58 L50 61.5 Z" fill={palette.secondary} />
-        )}
-
         {/* Mouth */}
-        {mascot.archetype !== "clay-owl" && (
-          mood === "thinking" ? (
-            <circle cx="52" cy={isBot ? 60 : 66} r="3" fill={isBot ? palette.primary : palette.secondary} />
-          ) : mood === "happy" ? (
-            <path
-              d={isBot ? "M41 58 Q50 66 59 58" : "M40 63 Q50 75 60 63 Z"}
-              fill={isBot ? "none" : palette.secondary}
-              stroke={isBot ? palette.primary : palette.secondary}
-              strokeWidth="2.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          ) : (
-            <path
-              d={isBot ? "M42 59 Q50 64 58 59" : "M42 64 Q50 71 58 64"}
-              fill="none"
-              stroke={isBot ? palette.primary : palette.secondary}
-              strokeWidth="2.8"
-              strokeLinecap="round"
-            />
-          )
+        {mood === "thinking" ? (
+          <circle cx="52" cy={mouthY + 1} r="2.8" fill={eyeFill} />
+        ) : mood === "happy" ? (
+          <path
+            d={isMachine ? `M41 ${mouthY - 2} Q50 ${mouthY + 6} 59 ${mouthY - 2}` : `M40 ${mouthY} Q50 ${mouthY + 11} 60 ${mouthY} Z`}
+            fill={isMachine ? "none" : eyeFill}
+            stroke={eyeFill}
+            strokeWidth="2.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ) : (
+          <path
+            d={`M42 ${mouthY} Q50 ${mouthY + 7} 58 ${mouthY}`}
+            fill="none"
+            stroke={eyeFill}
+            strokeWidth="2.8"
+            strokeLinecap="round"
+          />
         )}
       </g>
     );
   };
 
   const renderAccessory = () => {
+    const bandOffsetY =
+      mascot.archetype === "smash-racket"
+        ? -4
+        : mascot.archetype === "ball-can"
+          ? 2
+          : 0;
+
     if (mascot.accessory === "headband") {
       return (
-        <g>
-          <path d="M18 39 Q50 29 82 39 L80 46 Q50 36 20 46 Z" fill={palette.secondary} />
-          <path d="M21 41 Q50 33 79 41" stroke="#ffffff" strokeWidth="2" fill="none" opacity="0.8" />
+        <g transform={`translate(0, ${bandOffsetY})`}>
+          <path d="M20 38 Q50 29 80 38 L78 44 Q50 35 22 44 Z" fill={palette.secondary} />
+          <path d="M23 40 Q50 33 77 40" stroke="#ffffff" strokeWidth="2" fill="none" opacity="0.85" />
         </g>
       );
     }
     if (mascot.accessory === "visor") {
       return (
-        <g>
-          <path d="M18 36 Q50 24 82 36 L85 43 Q50 33 15 43 Z" fill="#ffffff" stroke={palette.secondary} strokeWidth="2" />
-          <path d="M15 43 Q50 37 85 43 Q50 48 15 43 Z" fill={palette.accent} />
+        <g transform={`translate(0, ${bandOffsetY})`}>
+          <path d="M20 35 Q50 24 80 35 L83 41 Q50 32 17 41 Z" fill="#ffffff" stroke={palette.secondary} strokeWidth="2" />
+          <path d="M17 41 Q50 36 83 41 Q50 46 17 41 Z" fill={palette.accent} />
         </g>
       );
     }
     if (mascot.accessory === "shades") {
+      const sy = mascot.archetype === "smash-racket" ? 39 : 43;
       return (
         <g>
-          <rect x="25" y="43" width="21" height="14" rx="5" fill="#0f172a" stroke="#ffffff" strokeWidth="1.8" />
-          <rect x="54" y="43" width="21" height="14" rx="5" fill="#0f172a" stroke="#ffffff" strokeWidth="1.8" />
-          <line x1="46" y1="49" x2="54" y2="49" stroke="#ffffff" strokeWidth="2.2" />
-          <line x1="29" y1="47" x2="35" y2="47" stroke="rgba(255,255,255,0.55)" strokeWidth="1.8" strokeLinecap="round" />
-          <line x1="58" y1="47" x2="64" y2="47" stroke="rgba(255,255,255,0.55)" strokeWidth="1.8" strokeLinecap="round" />
+          <rect x="25" y={sy} width="21" height="13" rx="5" fill="#0f172a" stroke="#ffffff" strokeWidth="1.8" />
+          <rect x="54" y={sy} width="21" height="13" rx="5" fill="#0f172a" stroke="#ffffff" strokeWidth="1.8" />
+          <line x1="46" y1={sy + 6} x2="54" y2={sy + 6} stroke="#ffffff" strokeWidth="2.2" />
+          <line x1="29" y1={sy + 4} x2="35" y2={sy + 4} stroke="rgba(255,255,255,0.55)" strokeWidth="1.8" strokeLinecap="round" />
+          <line x1="58" y1={sy + 4} x2="64" y2={sy + 4} stroke="rgba(255,255,255,0.55)" strokeWidth="1.8" strokeLinecap="round" />
         </g>
       );
     }
@@ -206,13 +232,13 @@ export function CoachMascotAvatar({
       return (
         <g>
           <path
-            d="M31 25 L35 10 L44 19 L50 7 L56 19 L65 10 L69 25 Z"
+            d="M32 23 L36 9 L44 17 L50 6 L56 17 L64 9 L68 23 Z"
             fill="#f7cf54"
             stroke="#36280d"
             strokeWidth="2"
             strokeLinejoin="round"
           />
-          <circle cx="50" cy="18" r="2.2" fill="#d9534f" />
+          <circle cx="50" cy="16" r="2.2" fill="#d9534f" />
         </g>
       );
     }
@@ -246,7 +272,6 @@ export function CoachMascotAvatar({
             <stop offset="100%" stopColor={palette.accent} />
           </radialGradient>
         </defs>
-        {renderEarsOrTop()}
         {renderBody()}
         {renderFace()}
         {renderAccessory()}

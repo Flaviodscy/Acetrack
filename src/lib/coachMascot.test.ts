@@ -38,7 +38,7 @@ function makeContext(overrides: Partial<CompanionContext> = {}): CompanionContex
       },
       coachMascot: {
         name: "RafaBot",
-        archetype: "smash-fox",
+        archetype: "smash-racket",
         palette: "clay",
         accessory: "headband",
         personality: "hype",
@@ -74,10 +74,17 @@ describe("Coach Mascot customization & persona", () => {
     expect(normalized.personality).toBe(DEFAULT_COACH_MASCOT.personality);
   });
 
+  it("migrates legacy non-tennis archetypes cleanly to tennis mascots", () => {
+    expect(normalizeMascotConfig({ archetype: "smash-fox" as any }).archetype).toBe("smash-racket");
+    expect(normalizeMascotConfig({ archetype: "clay-owl" as any }).archetype).toBe("champ-trophy");
+    expect(normalizeMascotConfig({ archetype: "volley-bot" as any }).archetype).toBe("ball-machine");
+    expect(normalizeMascotConfig({ archetype: "spark-cat" as any }).archetype).toBe("ball-can");
+  });
+
   it("persists local mascot customization for guest mode", () => {
     saveLocalMascotConfig({
       name: "Kora",
-      archetype: "spark-cat",
+      archetype: "ball-can",
       palette: "berry",
       accessory: "shades",
       personality: "banter",
@@ -85,7 +92,7 @@ describe("Coach Mascot customization & persona", () => {
     });
     const resolved = resolveActiveMascot(undefined);
     expect(resolved.name).toBe("Kora");
-    expect(resolved.archetype).toBe("spark-cat");
+    expect(resolved.archetype).toBe("ball-can");
     expect(resolved.accessory).toBe("shades");
   });
 
@@ -135,7 +142,7 @@ describe("Coach Mascot customization & persona", () => {
         body: {
           mascot: {
             name: "RafaBot",
-            archetype: "smash-fox",
+            archetype: "smash-racket",
             personality: "hype",
             personalityDirective: "Speak with upbeat, high-energy courtside motivation."
           },
