@@ -89,6 +89,11 @@ import { OpenMatchesBoard, type OpenMatchPrefill } from "./components/OpenMatche
 import { FlexLadderSection } from "./components/FlexLadderSection";
 import { ProUpgradeCard } from "./components/ProUpgradeCard";
 import {
+  convertCardDataUrlToPng,
+  renderAtpMatchPosterPng,
+  type PosterAspectRatio
+} from "./lib/atpPosterCanvas";
+import {
   hasCompletedOnboarding,
   OnboardingIntroModal
 } from "./components/OnboardingIntroModal";
@@ -3901,8 +3906,10 @@ function HighlightsScreen({
   const [deletingRecordId, setDeletingRecordId] = useState<string | null>(null);
   const [selectedClip, setSelectedClip] = useState<HighlightClip | null>(null);
   const [shareCard, setShareCard] = useState("");
-  const [theme, setTheme] = useState<"classic" | "neon" | "retro" | "cyberpunk" | "vintage">("classic");
-  const [ratio, setRatio] = useState<"1:1" | "9:16">("1:1");
+  const [theme, setTheme] = useState<"atp" | "classic" | "neon" | "retro" | "cyberpunk" | "vintage">("atp");
+  const [ratio, setRatio] = useState<PosterAspectRatio>("1:1");
+  const [player1Photo, setPlayer1Photo] = useState<string>("");
+  const [player2Photo, setPlayer2Photo] = useState<string>("");
   const [showStats, setShowStats] = useState(true);
   const [showSets, setShowSets] = useState(true);
   const [showCourt, setShowCourt] = useState(true);
@@ -3910,6 +3917,41 @@ function HighlightsScreen({
   const [sticker, setSticker] = useState<"none" | "winner" | "ace" | "matchpoint" | "unbeatable">("none");
   const [isAnimated, setIsAnimated] = useState(true);
   const [selectedShareMatchId, setSelectedShareMatchId] = useState<string>(() => matchRecords[0]?.id ?? "__draft__");
+
+  function handlePosterPhotoUpload(slot: 1 | 2, file?: File) {
+    if (!file) return;
+    if (!file.type.startsWith("image/") || file.size > 12 * 1024 * 1024) {
+      onAction("Please choose an image under 12 MB");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === "string" ? reader.result : "";
+      if (!dataUrl) return;
+      if (slot === 1) setPlayer1Photo(dataUrl);
+      else setPlayer2Photo(dataUrl);
+      onAction(`Player ${slot} photo added to poster`);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function buildPosterCommentary(targetRecord: MatchRecord): string {
+    if (!commentaryStyle || commentaryStyle === "none") return "";
+    const winnerName = targetRecord.winner ? targetRecord.winner : targetRecord.players[0];
+    const opponentName = targetRecord.players[0] === winnerName ? targetRecord.players[1] : targetRecord.players[0];
+    const acesCount = (targetRecord.stats?.aces?.[0] || 0) + (targetRecord.stats?.aces?.[1] || 0);
+    const winnersCount = (targetRecord.stats?.winners?.[0] || 0) + (targetRecord.stats?.winners?.[1] || 0);
+    if (commentaryStyle === "professional") {
+      return `${winnerName} controlled the baseline with ${winnersCount} winners to seal the match over ${opponentName}.`;
+    }
+    if (commentaryStyle === "dramatic") {
+      return `Under clutch pressure, ${winnerName} closed out a thrilling battle against ${opponentName}.`;
+    }
+    if (commentaryStyle === "cocky") {
+      return `Baseline clinic — ${winnerName} dictated the pace from start to finish against ${opponentName}.`;
+    }
+    return `Written in the stars: ${winnerName} fired ${acesCount} aces to claim the win.`;
+  }
 
   useEffect(() => {
     if (matchRecords.length > 0) {
@@ -3934,8 +3976,57 @@ function HighlightsScreen({
   );
 
   useEffect(() => {
-    if (shareCard) {
-      const card = createShareCardSvg(profile, shareRecord, theme, ratio, {
+    if (!shareCard) return;
+    let cancelled = false;
+    (async () => {
+      if (theme === "atp") {
+        const png = await renderAtpMatchPosterPng(profile, shareRecord, {
+          ratio,
+          player1Photo: player1Photo || (shareRecord.players[0] === profile.name ? profile.photoDataUrl : undefined),
+          player2Photo: player2Photo || undefined,
+          showStats,
+          showSets,
+          commentaryText: buildPosterCommentary(shareRecord),
+          sticker
+        });
+        if (!cancelled) setShareCard(png);
+      } else {
+        const svgRatio: "1:1" | "9:16" = ratio === "9:16" ? "9:16" : "1:1";
+        const card = createShareCardSvg(profile, shareRecord, theme, svgRatio, {
+          showStats,
+          showSets,
+          showCourt,
+          commentaryStyle,
+          sticker,
+          isAnimated
+        });
+        if (!cancelled) setShareCard(card);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [shareRecord, profile, theme, ratio, player1Photo, player2Photo, showStats, showSets, showCourt, commentaryStyle, sticker, isAnimated]);
+
+  async function generateShareCard(recordOverride?: MatchRecord) {
+    const targetRecord = recordOverride ?? shareRecord;
+    if (recordOverride) {
+      setSelectedShareMatchId(recordOverride.id);
+    }
+    if (theme === "atp") {
+      const png = await renderAtpMatchPosterPng(profile, targetRecord, {
+        ratio,
+        player1Photo: player1Photo || (targetRecord.players[0] === profile.name ? profile.photoDataUrl : undefined),
+        player2Photo: player2Photo || undefined,
+        showStats,
+        showSets,
+        commentaryText: buildPosterCommentary(targetRecord),
+        sticker
+      });
+      setShareCard(png);
+    } else {
+      const svgRatio: "1:1" | "9:16" = ratio === "9:16" ? "9:16" : "1:1";
+      const card = createShareCardSvg(profile, targetRecord, theme, svgRatio, {
         showStats,
         showSets,
         showCourt,
@@ -3945,24 +4036,20 @@ function HighlightsScreen({
       });
       setShareCard(card);
     }
-  }, [shareRecord, profile, theme, ratio, showStats, showSets, showCourt, commentaryStyle, sticker, isAnimated]);
-
-  function generateShareCard(recordOverride?: MatchRecord) {
-    const targetRecord = recordOverride ?? shareRecord;
-    if (recordOverride) {
-      setSelectedShareMatchId(recordOverride.id);
-    }
-    const card = createShareCardSvg(profile, targetRecord, theme, ratio, {
-      showStats,
-      showSets,
-      showCourt,
-      commentaryStyle,
-      sticker,
-      isAnimated
-    });
-    setShareCard(card);
     onAction("Share card generated");
     onAwardXp(`share-card:${targetRecord.id}`, createEngagementReward("shareCard", 30, "Created match card"));
+  }
+
+  async function downloadGeneratedCard() {
+    if (!shareCard) return;
+    const pngUrl = await convertCardDataUrlToPng(shareCard);
+    const link = document.createElement("a");
+    link.href = pngUrl;
+    link.download = `acetrack-${theme}-${ratio.replace(":", "x")}.png`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    onAction("PNG poster downloaded");
   }
 
   function startEditRecord(record: MatchRecord) {
@@ -4109,13 +4196,17 @@ function HighlightsScreen({
                 <Portrait
                   className={profile.portrait}
                   initials={getInitials(shareRecord.players[0])}
-                  photoDataUrl={shareRecord.players[0] === profile.name ? profile.photoDataUrl : undefined}
+                  photoDataUrl={player1Photo || (shareRecord.players[0] === profile.name ? profile.photoDataUrl : undefined)}
                 />
                 <strong>{shareRecord.players[0]}</strong>
               </div>
               <span>vs</span>
               <div className="share-preview-side">
-                <Portrait className={opponent.portrait} initials={getInitials(shareRecord.players[1])} />
+                <Portrait
+                  className={opponent.portrait}
+                  initials={getInitials(shareRecord.players[1])}
+                  photoDataUrl={player2Photo || undefined}
+                />
                 <strong>{shareRecord.players[1]}</strong>
               </div>
             </div>
@@ -4156,6 +4247,7 @@ function HighlightsScreen({
               <div className="customizer-group">
                 <span className="group-label">Theme:</span>
                 <div className="pill-buttons">
+                  <button className={theme === "atp" ? "active" : ""} onClick={() => setTheme("atp")}>Pro Broadcast</button>
                   <button className={theme === "classic" ? "active" : ""} onClick={() => setTheme("classic")}>Classic</button>
                   <button className={theme === "neon" ? "active" : ""} onClick={() => setTheme("neon")}>Neon</button>
                   <button className={theme === "retro" ? "active" : ""} onClick={() => setTheme("retro")}>Retro</button>
@@ -4163,11 +4255,50 @@ function HighlightsScreen({
                   <button className={theme === "vintage" ? "active" : ""} onClick={() => setTheme("vintage")}>Vintage</button>
                 </div>
               </div>
+              {theme === "atp" && (
+                <div className="customizer-group">
+                  <span className="group-label">Player Photos:</span>
+                  <div className="pill-buttons">
+                    <label className="ghost-button" style={{ cursor: "pointer", padding: "6px 12px", fontSize: "12px", display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                      <Camera size={14} /> {shareRecord.players[0].split(" ")[0]} Photo
+                      <input
+                        type="file"
+                        accept="image/*"
+                        style={{ display: "none" }}
+                        onChange={(e) => handlePosterPhotoUpload(1, e.target.files?.[0])}
+                      />
+                    </label>
+                    <label className="ghost-button" style={{ cursor: "pointer", padding: "6px 12px", fontSize: "12px", display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                      <Camera size={14} /> {shareRecord.players[1].split(" ")[0]} Photo
+                      <input
+                        type="file"
+                        accept="image/*"
+                        style={{ display: "none" }}
+                        onChange={(e) => handlePosterPhotoUpload(2, e.target.files?.[0])}
+                      />
+                    </label>
+                    {(player1Photo || player2Photo) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPlayer1Photo("");
+                          setPlayer2Photo("");
+                        }}
+                      >
+                        Reset Photos
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
               <div className="customizer-group">
                 <span className="group-label">Size:</span>
                 <div className="pill-buttons">
                   <button className={ratio === "1:1" ? "active" : ""} onClick={() => setRatio("1:1")}>1:1 Post</button>
                   <button className={ratio === "9:16" ? "active" : ""} onClick={() => setRatio("9:16")}>9:16 Story</button>
+                  {theme === "atp" && (
+                    <button className={ratio === "16:9" ? "active" : ""} onClick={() => setRatio("16:9")}>16:9 Wide</button>
+                  )}
                 </div>
               </div>
               <div className="customizer-group">
@@ -4212,9 +4343,9 @@ function HighlightsScreen({
             </div>
             
             <div className="button-pair">
-              <a className="ghost-button" download={`acetrack-${theme}-${ratio.replace(':','x')}.svg`} href={shareCard}>
-                <Download size={18} /> Download
-              </a>
+              <button type="button" className="ghost-button" onClick={downloadGeneratedCard}>
+                <Download size={18} /> Download PNG
+              </button>
               <button className="hero-action compact" onClick={shareGeneratedCard}>
                 <Share2 size={18} /> Share Card
               </button>
@@ -9741,8 +9872,12 @@ function createShareCardSvg(
 
 async function shareMatchCard(card: string, onAction: (message: string) => void) {
   try {
-    const blob = await (await fetch(card)).blob();
-    const file = new File([blob], "acetrack-match-card.svg", { type: "image/svg+xml" });
+    const pngUrl = await convertCardDataUrlToPng(card);
+    const blob = await (await fetch(pngUrl)).blob();
+    const isPng = blob.type === "image/png" || pngUrl.startsWith("data:image/png");
+    const file = new File([blob], isPng ? "acetrack-match-card.png" : "acetrack-match-card.svg", {
+      type: isPng ? "image/png" : "image/svg+xml"
+    });
     const shareNavigator = navigator as Navigator & {
       canShare?: (data: { files?: File[] }) => boolean;
       share?: (data: { files?: File[]; text?: string; title?: string }) => Promise<void>;
@@ -9754,8 +9889,13 @@ async function shareMatchCard(card: string, onAction: (message: string) => void)
       return;
     }
 
-    await navigator.clipboard.writeText(card);
-    onAction("Share card copied");
+    const link = document.createElement("a");
+    link.href = pngUrl;
+    link.download = "acetrack-match-card.png";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    onAction("PNG match card downloaded");
   } catch {
     onAction("Download the share card instead");
   }

@@ -21,6 +21,81 @@ function checkCoachRateLimit(req) {
   return true;
 }
 
+async function callOpenAiCompatible({ url, apiKey, model, systemPrompt, recent, timeoutMs = 6500 }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const upstream = await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        Accept: "application/json"
+      },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: "system", content: systemPrompt }, ...recent],
+        temperature: 0.6,
+        max_tokens: 320,
+        stream: false
+      }),
+      signal: controller.signal
+    });
+    if (!upstream.ok) return null;
+    const data = await upstream.json();
+    return data?.choices?.[0]?.message?.content?.trim() || null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callGeminiFree({ apiKey, systemPrompt, recent, timeoutMs = 6500 }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const model = String(process.env.GEMINI_COACH_MODEL || "gemini-2.5-flash").trim();
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const contents = recent.length
+      ? recent.map((m) => ({
+          role: m.role === "assistant" ? "model" : "user",
+          parts: [{ text: m.content }]
+        }))
+      : [{ role: "user", parts: [{ text: "Give me a quick tactical tennis tip based on my stats." }] }];
+
+    const upstream = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json"
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents,
+        generationConfig: {
+          temperature: 0.6,
+          maxOutputTokens: 320
+        }
+      }),
+      signal: controller.signal
+    });
+    if (!upstream.ok) return null;
+    const data = await upstream.json();
+    const parts = data?.candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) return null;
+    const text = parts
+      .map((p) => (typeof p?.text === "string" ? p.text : ""))
+      .join("")
+      .trim();
+    return text || null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -37,10 +112,13 @@ export default async function handler(req, res) {
     return;
   }
 
-  // Server-only environment variable (never read VITE_* or EXPO_PUBLIC_* for secret keys)
-  const apiKey = String(process.env.NVIDIA_API_KEY || "").trim();
+  // Server-only environment variables (never read VITE_* or EXPO_PUBLIC_* for secret keys)
+  // Priority: 1) Groq (free Meta Llama 3.3 70B), 2) Google Gemini Flash (free tier), 3) NVIDIA Build
+  const groqKey = String(process.env.GROQ_API_KEY || "").trim();
+  const geminiKey = String(process.env.GEMINI_API_KEY || "").trim();
+  const nvidiaKey = String(process.env.NVIDIA_API_KEY || "").trim();
 
-  if (!apiKey) {
+  if (!groqKey && !geminiKey && !nvidiaKey) {
     res.statusCode = 200;
     res.end(JSON.stringify({ fallback: true }));
     return;
@@ -72,39 +150,50 @@ export default async function handler(req, res) {
     const systemPrompt = [
       "You are AceTrack AI Coach, a concise, practical, encouraging tennis companion.",
       "Ground every statistic strictly in the player telemetry below. NEVER invent match scores, stats, or players.",
+      "Reply in the same language the player wrote in (Portuguese or English).",
       "Keep replies to 2–4 crisp sentences or short bullets.",
       "",
       "PLAYER TELEMETRY:",
       String(parsed?.telemetry || "No saved matches yet.").slice(0, 4000)
     ].join("\n");
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
-    const upstream = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-        Accept: "application/json"
-      },
-      body: JSON.stringify({
-        model: "meta/llama-3.1-8b-instruct",
-        messages: [{ role: "system", content: systemPrompt }, ...recent],
-        temperature: 0.6,
-        max_tokens: 320,
-        stream: false
-      }),
-      signal: controller.signal
-    }).finally(() => clearTimeout(timer));
+    let reply = null;
+    let provider = "";
 
-    if (!upstream.ok) {
-      res.statusCode = 200;
-      res.end(JSON.stringify({ fallback: true }));
-      return;
+    // 1. Groq (recommended free tier — fast Meta Llama 3.3 70B)
+    if (!reply && groqKey) {
+      reply = await callOpenAiCompatible({
+        url: "https://api.groq.com/openai/v1/chat/completions",
+        apiKey: groqKey,
+        model: String(process.env.GROQ_COACH_MODEL || "llama-3.3-70b-versatile").trim(),
+        systemPrompt,
+        recent
+      });
+      if (reply) provider = "groq";
     }
 
-    const data = await upstream.json();
-    const reply = data?.choices?.[0]?.message?.content?.trim();
+    // 2. Google Gemini Flash (generous free tier)
+    if (!reply && geminiKey) {
+      reply = await callGeminiFree({
+        apiKey: geminiKey,
+        systemPrompt,
+        recent
+      });
+      if (reply) provider = "gemini";
+    }
+
+    // 3. NVIDIA Build (prototyping fallback)
+    if (!reply && nvidiaKey) {
+      reply = await callOpenAiCompatible({
+        url: "https://integrate.api.nvidia.com/v1/chat/completions",
+        apiKey: nvidiaKey,
+        model: "meta/llama-3.1-8b-instruct",
+        systemPrompt,
+        recent
+      });
+      if (reply) provider = "nvidia";
+    }
+
     if (!reply) {
       res.statusCode = 200;
       res.end(JSON.stringify({ fallback: true }));
@@ -112,7 +201,7 @@ export default async function handler(req, res) {
     }
 
     res.statusCode = 200;
-    res.end(JSON.stringify({ reply }));
+    res.end(JSON.stringify({ reply, provider }));
   } catch {
     res.statusCode = 200;
     res.end(JSON.stringify({ fallback: true }));
